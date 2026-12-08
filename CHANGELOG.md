@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.0.2] - 2026-12-08
+
+### Fixed
+
+- Stream backups to reduce memory use and preserve the previous copy if the download is empty or
+  interrupted, or if saving the new copy fails
+  ([`4cb335f`](https://github.com/octivi/unfbackup/commit/4cb335f74f740ad0b072ee4dc7c4e2dc286934f1))
+  (Marcin Engelmann)
+- Save backup files with owner-only permissions
+  ([`4cb335f`](https://github.com/octivi/unfbackup/commit/4cb335f74f740ad0b072ee4dc7c4e2dc286934f1))
+  (Marcin Engelmann)
+- Confirm that the backup was saved when reporting a controller logout error
+  ([`4cb335f`](https://github.com/octivi/unfbackup/commit/4cb335f74f740ad0b072ee4dc7c4e2dc286934f1))
+  (Marcin Engelmann)
+- Include Docker build exclusions in release archives and link to the installation instructions from
+  the release notes
+  ([`63e04e6`](https://github.com/octivi/unfbackup/commit/63e04e63b61b7a0046359b972f9048bb15d54f43))
+  (Marcin Engelmann)
+
 ## [1.0.1] - 2026-05-14
 
 ### Changed
@@ -28,5 +47,6 @@
   ([`1a488b7`](https://github.com/octivi/unfbackup/commit/1a488b77f0cd2e40639d31e76f24ddec85b5dead))
   (Marcin Engelmann)
 
+[1.0.2]: https://github.com/octivi/unfbackup/releases/tag/v1.0.2
 [1.0.1]: https://github.com/octivi/unfbackup/releases/tag/v1.0.1
 [1.0.0]: https://github.com/octivi/unfbackup/releases/tag/v1.0.0
