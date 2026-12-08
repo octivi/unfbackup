@@ -41,6 +41,7 @@ jobs:
           install -m 0755 unfbackup.py "dist/package/${package}/unfbackup.py"
           install -m 0644 requirements.txt "dist/package/${package}/requirements.txt"
           install -m 0644 .env.example "dist/package/${package}/.env.example"
+          install -m 0644 .dockerignore "dist/package/${package}/.dockerignore"
           install -m 0644 Dockerfile "dist/package/${package}/Dockerfile"
           install -m 0644 compose.yml "dist/package/${package}/compose.yml"
           install -m 0644 README.md "dist/package/${package}/README.md"
@@ -58,7 +59,7 @@ jobs:
           sha256sum unfbackup.py > unfbackup.py.sha256
           sha256sum "unfbackup-${GITHUB_REF_NAME}.tar.gz" > "unfbackup-${GITHUB_REF_NAME}.tar.gz.sha256"
 
-      - name: Append install instructions to release notes
+      - name: Append package download and setup links to release notes
         run: |
           cat <<'EOF' >> "${{ steps.release_notes.outputs.release_notes }}"
 
@@ -73,59 +74,10 @@ jobs:
             && tar -xzf "unfbackup-${{ github.ref_name }}.tar.gz"
           ```
 
-          Enter the extracted release package:
-
-          ```sh
-          cd "unfbackup-${{ github.ref_name }}"
-          ```
-
-          Install for systemd-based hosts:
-
-          ```sh
-          id -u unfbackup >/dev/null 2>&1 || sudo useradd --system --home-dir /opt/unfbackup --shell /usr/sbin/nologin unfbackup
-          sudo install -d -o unfbackup -g unfbackup -m 0755 /opt/unfbackup
-          sudo install -d -o unfbackup -g unfbackup -m 0700 /var/backups/unfbackup
-          sudo install -m 0755 unfbackup.py /opt/unfbackup/unfbackup.py
-          sudo python3 -m venv /opt/unfbackup/.venv
-          sudo /opt/unfbackup/.venv/bin/pip install -r requirements.txt
-          sudo install -m 0600 .env.example /opt/unfbackup/.env
-          sudo chown root:unfbackup /opt/unfbackup/.env
-          sudo chmod 0640 /opt/unfbackup/.env
-          sudo install -m 0644 systemd/unfbackup.service /etc/systemd/system/unfbackup.service
-          sudo install -m 0644 systemd/unfbackup.timer /etc/systemd/system/unfbackup.timer
-          sudo systemctl daemon-reload
-          ```
-
-          Edit `/opt/unfbackup/.env`:
-
-          ```sh
-          UNFBACKUP_USERNAME=user
-          UNFBACKUP_PASSWORD=secret
-          UNFBACKUP_CONTROLLER_URL=https://controller.example.com
-          UNFBACKUP_DEST_DIR=/var/backups/unfbackup
-          # UNFBACKUP_DEST_FILENAME=unifi-backup.unf
-          # UNFBACKUP_ALLOW_INSECURE_TLS=1
-          ```
-
-          Enable the timer:
-
-          ```sh
-          sudo systemctl enable --now unfbackup.timer
-          ```
-
-          Run once manually:
-
-          ```sh
-          sudo systemctl start unfbackup.service
-          sudo journalctl -u unfbackup.service
-          ```
-
-          For Docker usage, build from the release package:
-
-          ```sh
-          cd "unfbackup-${{ github.ref_name }}"
-          docker build -t unfbackup:${{ github.ref_name }} .
-          ```
+          The README in the extracted package has setup instructions for
+          [systemd](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.md#systemd),
+          [Docker](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.md#docker), and
+          [Docker Compose](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.md#docker-compose).
           EOF
 
       - name: Publish release
