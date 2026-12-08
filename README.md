@@ -8,8 +8,9 @@
 `unfbackup` is a small Python tool that logs in to a UniFi OS controller, downloads the controller
 backup file, and stores it in a destination directory.
 
-It can be run directly with Python, in Docker, through Docker Compose, or from a systemd timer. On
-success it prints the saved backup path.
+It can be run directly with Python, in Docker, through Docker Compose, or from a systemd timer. It
+prints the path after saving the backup. If logout then fails, it reports the error and exits with
+status `1`.
 
 ## Tested Versions
 
@@ -68,6 +69,9 @@ UNFBACKUP_ALLOW_INSECURE_TLS='1'
 Set `UNFBACKUP_DEST_FILENAME` to store the backup under a fixed file name inside
 `UNFBACKUP_DEST_DIR`. The value must be a file name, not a path. If it is not set, the script keeps
 the timestamped naming behavior.
+
+Backup files have owner-only permissions. An existing backup is replaced only after the new backup
+has been fully downloaded and saved.
 
 Set `UNFBACKUP_ALLOW_INSECURE_TLS` to `1`, `true`, or `yes` to ignore TLS certificate verification
 errors. This is useful for HTTPS controllers with self-signed certificates, but it lowers connection

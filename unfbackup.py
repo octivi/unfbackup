@@ -8,8 +8,10 @@
 
 import os
 import sys
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from urllib.parse import urljoin, urlparse
 
 import requests
@@ -17,25 +19,25 @@ from urllib3.exceptions import InsecureRequestWarning
 
 
 TIMEOUT = 60
+CHUNK_SIZE = 64 * 1024
 TRUTHY = {"1", "true", "yes"}
 
 
-def fail(message):
-    print(f"unfbackup: {message}", file=sys.stderr)
-    raise SystemExit(1)
+class BackupError(Exception):
+    pass
 
 
 def env(name):
     value = os.environ.get(name)
     if not value:
-        fail(f"missing required environment variable: {name}")
+        raise BackupError(f"missing required environment variable: {name}")
     return value
 
 
 def base_url(value):
     parsed = urlparse(value)
     if parsed.scheme != "https" or not parsed.netloc:
-        fail("UNFBACKUP_CONTROLLER_URL must be an https:// URL with a host")
+        raise BackupError("UNFBACKUP_CONTROLLER_URL must be an https:// URL with a host")
     return value.rstrip("/") + "/"
 
 
@@ -43,20 +45,58 @@ def dest_filename(value):
     if not value:
         return None
     if "/" in value or "\\" in value or value in {".", ".."}:
-        fail("UNFBACKUP_DEST_FILENAME must be a file name, not a path")
+        raise BackupError("UNFBACKUP_DEST_FILENAME must be a file name, not a path")
     return value
 
 
+@contextmanager
 def request(session, method, url, **kwargs):
     try:
-        response = session.request(method, url, timeout=TIMEOUT, **kwargs)
-        response.raise_for_status()
+        with session.request(method, url, timeout=TIMEOUT, **kwargs) as response:
+            response.raise_for_status()
+            yield response
     except requests.RequestException as error:
-        fail(f"{method} {url} failed: {error}")
-    return response
+        raise BackupError(f"{method} {url} failed: {error}") from error
 
 
-def main():
+def save_backup(response, output_path):
+    temporary_path = None
+    try:
+        with NamedTemporaryFile(
+            dir=output_path.parent, prefix=".unfbackup-", delete=False
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+            for chunk in response.iter_content(chunk_size=CHUNK_SIZE):
+                temporary_file.write(chunk)
+            if temporary_file.tell() == 0:
+                raise BackupError("download response did not include backup data")
+            temporary_file.flush()
+            os.fsync(temporary_file.fileno())
+        temporary_path.replace(output_path)
+        temporary_path = None
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+
+def download_backup(session, controller, dest_dir, configured_filename):
+    url = urljoin(controller, "api/backup/download")
+    with request(session, "GET", url, stream=True) as response:
+        filename = response.headers.get("Filename")
+        if not filename:
+            raise BackupError("download response did not include Filename")
+
+        filename = Path(filename).name
+        output_filename = configured_filename or f"{datetime.now():%Y.%m.%d-%H%M%S}-{filename}"
+        output_path = dest_dir / output_filename
+
+        # urllib3 1.x leaves this check off by default for streamed responses.
+        response.raw.enforce_content_length = True
+        save_backup(response, output_path)
+        return output_path
+
+
+def run_backup():
     username = env("UNFBACKUP_USERNAME")
     password = env("UNFBACKUP_PASSWORD")
     controller = base_url(env("UNFBACKUP_CONTROLLER_URL"))
@@ -65,54 +105,50 @@ def main():
     verify_tls = os.environ.get("UNFBACKUP_ALLOW_INSECURE_TLS", "").lower() not in TRUTHY
 
     if not dest_dir.is_dir():
-        fail(f"UNFBACKUP_DEST_DIR is not an existing directory: {dest_dir}")
+        raise BackupError(f"UNFBACKUP_DEST_DIR is not an existing directory: {dest_dir}")
 
     if not verify_tls:
         requests.packages.urllib3.disable_warnings(category=InsecureRequestWarning)
 
-    session = requests.Session()
-    session.verify = verify_tls
-
-    login = request(
-        session,
-        "POST",
-        urljoin(controller, "api/auth/login"),
-        json={"username": username, "password": password},
-    )
-    csrf_token = login.headers.get("X-CSRF-Token")
-    if not csrf_token:
-        fail("login response did not include X-CSRF-Token")
-
-    try:
-        backup = request(
+    with requests.Session() as session:
+        session.verify = verify_tls
+        with request(
             session,
-            "GET",
-            urljoin(controller, "api/backup/download"),
-        )
+            "POST",
+            urljoin(controller, "api/auth/login"),
+            json={"username": username, "password": password},
+        ) as login:
+            csrf_token = login.headers.get("X-CSRF-Token")
+            if not csrf_token:
+                raise BackupError("login response did not include X-CSRF-Token")
 
-        filename = backup.headers.get("Filename")
-        if not filename:
-            fail("download response did not include Filename")
-
-        filename = Path(filename).name
-        output_filename = configured_filename or f"{datetime.now():%Y.%m.%d-%H%M%S}-{filename}"
-        output_path = dest_dir / output_filename
-        output_path.write_bytes(backup.content)
-
-        print(output_path)
-    finally:
-        had_error = sys.exc_info()[0] is not None
+        output_path = None
         try:
-            request(
-                session,
-                "POST",
-                urljoin(controller, "api/auth/logout"),
-                headers={"X-CSRF-Token": csrf_token},
-            )
-        except SystemExit:
-            if not had_error:
-                raise
+            output_path = download_backup(session, controller, dest_dir, configured_filename)
+            print(output_path)
+        finally:
+            try:
+                with request(
+                    session,
+                    "POST",
+                    urljoin(controller, "api/auth/logout"),
+                    headers={"X-CSRF-Token": csrf_token},
+                ):
+                    pass
+            except BackupError as error:
+                if output_path is not None:
+                    raise BackupError(f"backup saved to {output_path}, but logout failed: {error}") from error
+                print(f"unfbackup: logout failed: {error}", file=sys.stderr)
+
+
+def main():
+    try:
+        run_backup()
+    except (BackupError, OSError) as error:
+        print(f"unfbackup: {error}", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
