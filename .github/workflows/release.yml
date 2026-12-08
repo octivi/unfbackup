@@ -31,6 +31,15 @@ jobs:
           changelog: CHANGELOG.md
           release_notes: release-notes.md
 
+      - name: Format release notes with Prettier
+        env:
+          RELEASE_NOTES_PATH: ${{ steps.release_notes.outputs.release_notes }}
+        run: >-
+          npx --yes prettier@3.9.10
+          --no-config --no-editorconfig
+          --prose-wrap never --embedded-language-formatting off
+          --write "$RELEASE_NOTES_PATH"
+
       - name: Prepare release artifacts
         run: |
           tag="${GITHUB_REF_NAME}"
@@ -65,7 +74,7 @@ jobs:
 
           ## Install
 
-          Download the release package and verify its checksum:
+          Download and verify the release archive, then extract it.
 
           ```bash
           curl -fsSLO "https://github.com/${{ github.event.repository.owner.login }}/${{ github.event.repository.name }}/releases/download/${{ github.ref_name }}/unfbackup-${{ github.ref_name }}.tar.gz" \
@@ -74,10 +83,11 @@ jobs:
             && tar -xzf "unfbackup-${{ github.ref_name }}.tar.gz"
           ```
 
-          The README in the extracted package has setup instructions for
-          [systemd](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.md#systemd),
-          [Docker](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.md#docker), and
-          [Docker Compose](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.md#docker-compose).
+          The packaged README has setup instructions for each environment.
+
+          - [systemd](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.md#systemd)
+          - [Docker](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.md#docker)
+          - [Docker Compose](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.md#docker-compose)
           EOF
 
       - name: Publish release
