@@ -6,7 +6,7 @@
 # Part of the unfbackup UniFi OS controller backup project (https://github.com/octivi/unfbackup)
 # Maintained by Octivi's DevOps team (https://octivi.com/devops)
 
-# >>> OBB:BEGIN variant=header source=local version=local
+# >>> OBB:BEGIN variant=header source=github version=v1.3.0
 ################################################################################
 # Octivi Bash Boilerplate (OBB) Header
 # Part of Octivi Bash Boilerplate https://github.com/octivi/bash-boilerplate
@@ -15,9 +15,10 @@
 # http://redsymbol.net/articles/unofficial-bash-strict-mode/
 set -o errexit -o nounset -o pipefail
 # Define common constants regardless if they are used in the script
-__my_name="$(basename "${BASH_SOURCE[0]}")"
+__my_name="$(basename -- "${BASH_SOURCE[0]}")"
 readonly __my_name
-__my_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+__my_dir="$(dirname -- "${BASH_SOURCE[0]}")"
+__my_dir="$(CDPATH='' cd -- "${__my_dir}" && pwd)"
 readonly __my_dir
 __my_path="${__my_dir}/${__my_name}"
 # shellcheck disable=SC2034
