@@ -258,3 +258,7 @@ the tagged image to GHCR for `linux/amd64` and `linux/arm64` and then creates a
 [GitHub release](https://github.com/octivi/unfbackup/releases) with the changelog notes,
 `unfbackup.py`, the `unfbackup-<tag>.tar.gz` archive, and a `.sha256` checksum file for each of the
 two artifacts.
+
+## License
+
+All content is provided under the terms of [The MIT License](LICENSE).
