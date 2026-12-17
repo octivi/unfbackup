@@ -2,8 +2,8 @@
 # SPDX-FileContributor: Marcin Engelmann <mengelmann@octivi.com>
 # SPDX-License-Identifier: MIT
 #
-# Part of the unfbackup project https://github.com/octivi/unfbackup
-# Maintained by Octivi's DevOps team https://octivi.com/devops
+# Part of the unfbackup UniFi OS controller backup project (https://github.com/octivi/unfbackup)
+# Maintained by Octivi's DevOps team (https://octivi.com/devops)
 #
 # https://github.com/koalaman/shellcheck/wiki/
 

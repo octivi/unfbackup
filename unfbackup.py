@@ -3,8 +3,8 @@
 # SPDX-FileContributor: Marcin Engelmann <mengelmann@octivi.com>
 # SPDX-License-Identifier: MIT
 #
-# This file is part of the unfbackup UniFi OS controller backup tool.
-# https://github.com/octivi/unfbackup
+# Part of the unfbackup UniFi OS controller backup project (https://github.com/octivi/unfbackup)
+# Maintained by Octivi's DevOps team (https://octivi.com/devops)
 
 import os
 import sys
