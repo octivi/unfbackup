@@ -71,29 +71,8 @@ jobs:
       contents: write
 
     steps:
-      - uses: actions/checkout@v7
-
-      - name: Generate release notes
-        id: release_notes
-        uses: octivi/release-notes-from-changelog@v1
-        with:
-          tag: ${{ github.ref_name }}
-          changelog: CHANGELOG.md
-          release_notes: release-notes.md
-
-      - name: Install Prettier using mise
-        uses: jdx/mise-action@v5
-        with:
-          install_args: prettier
-
-      - name: Format release notes with Prettier
-        env:
-          RELEASE_NOTES_PATH: ${{ steps.release_notes.outputs.release_notes }}
-        run: >-
-          prettier
-          --no-config --no-editorconfig
-          --prose-wrap never --embedded-language-formatting off
-          --write "$RELEASE_NOTES_PATH"
+      - name: Checkout repository code
+        uses: actions/checkout@v7
 
       - name: Prepare release artifacts
         run: |
@@ -123,11 +102,17 @@ jobs:
           sha256sum unfbackup.py > unfbackup.py.sha256
           sha256sum "unfbackup-${GITHUB_REF_NAME}.tar.gz" > "unfbackup-${GITHUB_REF_NAME}.tar.gz.sha256"
 
+      - name: Generate release notes
+        id: release_notes
+        uses: octivi/release-notes-from-changelog@v1
+        with:
+          tag: ${{ github.ref_name }}
+          changelog: CHANGELOG.md
+          release_notes: release-notes.md
+
       - name: Append installation instructions to release notes
-        env:
-          RELEASE_NOTES_PATH: ${{ steps.release_notes.outputs.release_notes }}
         run: |
-          cat <<'EOF' >> "$RELEASE_NOTES_PATH"
+          cat <<'EOF' >> "${{ steps.release_notes.outputs.release_notes }}"
 
           ## Install
 
@@ -152,6 +137,18 @@ jobs:
           docker pull ${{ needs.docker.outputs.image }}
           ```
           EOF
+
+      - name: Install Prettier using mise
+        uses: jdx/mise-action@v5
+        with:
+          install_args: prettier
+
+      - name: Format release notes with Prettier
+        run: >-
+          prettier
+          --no-config --no-editorconfig
+          --prose-wrap never --embedded-language-formatting off
+          --write "${{ steps.release_notes.outputs.release_notes }}"
 
       - name: Publish release
         uses: softprops/action-gh-release@v3
