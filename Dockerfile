@@ -27,7 +27,7 @@ COPY unfbackup.py .
 RUN chmod 0755 /opt/unfbackup/unfbackup.py \
     && chown -R unfbackup:unfbackup /opt/unfbackup
 
-USER unfbackup:unfbackup
+USER ${UNFBACKUP_UID}:${UNFBACKUP_GID}
 
 ENV UNFBACKUP_DEST_DIR=/backup
 

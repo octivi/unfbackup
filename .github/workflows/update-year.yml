@@ -15,9 +15,9 @@
 # Cron in Actions may be delayed (does not guarantee execution to the minute).
 name: Update year in headers & create a PR
 
-on:
+'on':
   schedule:
-    - cron: "15 2 6 1 *" # Jan 6th, 02:15 UTC
+    - cron: 15 2 6 1 * # Jan 6th, 02:15 UTC
   workflow_dispatch:
 
 permissions:
@@ -39,14 +39,14 @@ jobs:
       - name: Update year in headers
         uses: octivi/update-copyright-year@v1
         with:
-          organization_regexp: "IMAGIN [sS]p\\. z o\\.o\\."
+          organization_regexp: IMAGIN [sS]p\. z o\.o\.
 
       - name: Create Pull Request
         uses: peter-evans/create-pull-request@v8
         with:
           branch: update-year-in-headers
           delete-branch: true
-          commit-message: "chore: update year in headers"
+          commit-message: 'chore: update year in headers'
           title: Update year in headers
           body: |
             Automated update of year in headers.

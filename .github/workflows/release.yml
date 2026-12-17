@@ -7,10 +7,10 @@
 # Details at https://octivi.com/devops
 name: Release
 
-on:
+'on':
   push:
     tags:
-      - 'v*.*.*'
+      - v*.*.*
 
 jobs:
   docker:
