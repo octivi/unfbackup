@@ -88,13 +88,16 @@ current shell session after the script exits.
 
 ## Docker
 
-Build the image:
+GitHub Actions publishes the image to GitHub Container Registry for `linux/amd64` and `linux/arm64`
+when a release tag is pushed. Replace `vX.Y.Z` with the tag from the release's `docker pull` command.
+
+To build the image locally, run this command from a source checkout or extracted release archive.
 
 ```sh
 docker build -t unfbackup .
 ```
 
-Run it:
+For a local build, use `unfbackup` as the image name in the following `docker run` command.
 
 ```sh
 mkdir -p backup
@@ -104,12 +107,12 @@ docker run --rm \
   -e UNFBACKUP_CONTROLLER_URL='https://controller.example.com' \
   -e UNFBACKUP_DEST_DIR='/backup' \
   -v "$PWD/backup:/backup" \
-  unfbackup
+  ghcr.io/octivi/unfbackup:vX.Y.Z
 ```
 
 The container runs as the non-root user `unfbackup` with UID/GID `10001`. The mounted destination
-directory must be writable by that UID/GID. You can change the image UID/GID at build time so it
-matches the owner of the host backup directory:
+directory must be writable by that UID/GID. To match the owner of the host backup directory, build
+the image locally with your UID/GID.
 
 ```sh
 docker build \
