@@ -81,11 +81,16 @@ jobs:
           changelog: CHANGELOG.md
           release_notes: release-notes.md
 
+      - name: Install Prettier using mise
+        uses: jdx/mise-action@v5
+        with:
+          install_args: prettier
+
       - name: Format release notes with Prettier
         env:
           RELEASE_NOTES_PATH: ${{ steps.release_notes.outputs.release_notes }}
         run: >-
-          npx --yes prettier@3.9.10
+          prettier
           --no-config --no-editorconfig
           --prose-wrap never --embedded-language-formatting off
           --write "$RELEASE_NOTES_PATH"
