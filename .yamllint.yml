@@ -1,0 +1,48 @@
+---
+# SPDX-FileCopyrightText: 2014-2026  IMAGIN sp. z o.o.
+# SPDX-FileContributor: Marcin Engelmann <mengelmann@octivi.com>
+# SPDX-License-Identifier: MIT
+#
+# Part of the unfbackup project (https://github.com/octivi/unfbackup)
+# Maintained by Octivi's DevOps team (https://octivi.com/devops)
+#
+# https://yamllint.readthedocs.io/en/stable/
+
+extends: default
+
+rules:
+  braces:
+    max-spaces-inside: 1
+    max-spaces-inside-empty: 0
+    level: error
+  brackets:
+    max-spaces-inside: 1
+    max-spaces-inside-empty: 0
+    level: error
+  colons:
+    max-spaces-after: -1
+  comments:
+    min-spaces-from-content: 1
+  comments-indentation: false
+  document-start:
+    level: error
+  empty-lines: enable
+  indentation:
+    spaces: 2
+  line-length: disable
+  octal-values:
+    forbid-implicit-octal: true
+    forbid-explicit-octal: true
+  quoted-strings:
+    required: only-when-needed
+    quote-type: any
+    check-keys: false
+  trailing-spaces: {}
+  truthy:
+    allowed-values:
+      - 'true'
+      - 'false'
+    check-keys: true
+    level: error
+
+ignore-from-file: .gitignore

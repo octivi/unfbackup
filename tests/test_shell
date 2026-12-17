@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026  IMAGIN sp. z o.o.
+# SPDX-FileContributor: Marcin Engelmann <mengelmann@octivi.com>
+# SPDX-License-Identifier: MIT
+#
+# Part of the unfbackup project (https://github.com/octivi/unfbackup)
+# Maintained by Octivi's DevOps team (https://octivi.com/devops)
+
+# >>> OBB:BEGIN variant=header source=local version=local
+################################################################################
+# Octivi Bash Boilerplate (OBB) Header
+# Part of Octivi Bash Boilerplate https://github.com/octivi/bash-boilerplate
+################################################################################
+# Unofficial Bash "Strict Mode"
+# http://redsymbol.net/articles/unofficial-bash-strict-mode/
+set -o errexit -o nounset -o pipefail
+# Define common constants regardless if they are used in the script
+__my_name="$(basename "${BASH_SOURCE[0]}")"
+readonly __my_name
+__my_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly __my_dir
+__my_path="${__my_dir}/${__my_name}"
+# shellcheck disable=SC2034
+readonly __my_path
+__my_args="$*"
+# shellcheck disable=SC2034
+readonly __my_args
+# Set IFS to just newline and tab
+IFS=$'\n\t'
+################################################################################
+# <<< OBB:END
+
+if [[ $# -eq 0 ]]; then
+  set -- .
+fi
+
+paths=()
+for path in "$@"; do
+  # Keep bare names from being parsed as find expressions or awk assignments.
+  case "${path}" in
+    '' | /* | . | ./* | .. | ../*) paths+=("${path}") ;;
+    *) paths+=("./${path}") ;;
+  esac
+done
+
+shellcheck --version
+echo
+
+# Pass the awk program to awk without shell expansion.
+# shellcheck disable=SC2016
+find "${paths[@]}" \
+  -type d \( -name .git -o -name .venv \) -prune -o \
+  -type f -exec awk '
+    FNR == 1 &&
+    /^#![[:blank:]]*([^[:blank:]]*\/)?(env[[:blank:]]+(-S[[:blank:]]+)?([^[:blank:]]*\/)?)?(sh|bash|dash|ksh|ash|busybox[[:blank:]]+sh)([[:space:]]|$)/ ||
+    /^[[:blank:]]*#[[:blank:]]*shellcheck[[:blank:]]+shell=/ {
+      printf "%s%c", FILENAME, 0
+      nextfile
+    }
+    $0 !~ /^[[:space:]]*(#|$)/ { nextfile }
+  ' {} + \
+  | sort --zero-terminated \
+  | xargs --null --no-run-if-empty shellcheck

@@ -1,0 +1,23 @@
+---
+# SPDX-FileCopyrightText: 2026  IMAGIN sp. z o.o.
+# SPDX-FileContributor: Marcin Engelmann <mengelmann@octivi.com>
+# SPDX-License-Identifier: MIT
+#
+# Part of the unfbackup project https://github.com/octivi/unfbackup
+# Maintained by Octivi's DevOps team https://octivi.com/devops
+#
+# https://prettier.io/docs/configuration
+
+printWidth: 120
+tabWidth: 2
+useTabs: false
+overrides:
+  - files: '*.md'
+    options:
+      printWidth: 100
+      proseWrap: always
+  - files:
+      - '*.yml'
+      - '*.yaml'
+    options:
+      singleQuote: true

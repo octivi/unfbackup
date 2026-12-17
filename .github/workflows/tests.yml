@@ -1,0 +1,36 @@
+---
+# SPDX-FileCopyrightText: 2025-2026  IMAGIN sp. z o.o.
+# SPDX-FileContributor: Marcin Engelmann <mengelmann@octivi.com>
+# SPDX-License-Identifier: MIT
+#
+# This file is part of the configuration created by Octivi's DevOps team.
+# Details at https://octivi.com/devops
+#
+# https://docs.github.com/en/actions/concepts/workflows-and-actions/workflows
+
+name: Tests
+
+'on':
+  push:
+  pull_request:
+
+jobs:
+  tests:
+    name: Run linters
+    runs-on: ubuntu-slim
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v7
+
+      - name: Install tools using mise
+        uses: jdx/mise-action@v5
+
+      - parallel:
+          - name: Validate Dockerfile (Hadolint)
+            run: ./tests/test_dockerfile
+
+          - name: Validate YAML files (Yamllint)
+            run: ./tests/test_yaml
+
+          - name: Validate Shell scripts (Shellcheck)
+            run: ./tests/test_shell
