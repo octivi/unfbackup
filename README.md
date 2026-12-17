@@ -16,9 +16,8 @@ status `1`.
 
 The script has been tested on CloudKey Gen 2 with:
 
-- UniFi OS UCK G2: `5.0.16`
-- UniFi Network: `10.3.58`
-- InnerSpace: `1.3.14`
+- UniFi OS UCK G2: `5.0.16`-`6.1.7`
+- UniFi Network: `10.3.58`-`11.1.67`
 
 ## Quick Start
 
