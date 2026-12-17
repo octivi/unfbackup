@@ -16,9 +16,42 @@ name: Release
       - v*.*.*
 
 jobs:
+  tests:
+    name: Tests
+    uses: ./.github/workflows/tests.yml
+    permissions:
+      contents: read
+
+  release_notes:
+    name: Prepare release notes
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-slim
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Generate release notes from the changelog
+        uses: octivi/release-notes-from-changelog@v1
+        with:
+          tag: ${{ github.ref_name }}
+          changelog: CHANGELOG.md
+          release_notes: release-notes.md
+
+      - name: Upload release notes
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+          overwrite: true
+
   docker:
     name: Publish Docker image to GHCR
-    if: ${{ !github.event.deleted }}
+    needs: [tests, release_notes]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -74,6 +107,11 @@ jobs:
       - name: Checkout repository code
         uses: actions/checkout@v7
 
+      - name: Download release notes
+        uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+
       - name: Prepare release artifacts
         run: |
           tag="${GITHUB_REF_NAME}"
@@ -102,17 +140,9 @@ jobs:
           sha256sum unfbackup.py > unfbackup.py.sha256
           sha256sum "unfbackup-${GITHUB_REF_NAME}.tar.gz" > "unfbackup-${GITHUB_REF_NAME}.tar.gz.sha256"
 
-      - name: Generate release notes
-        id: release_notes
-        uses: octivi/release-notes-from-changelog@v1
-        with:
-          tag: ${{ github.ref_name }}
-          changelog: CHANGELOG.md
-          release_notes: release-notes.md
-
       - name: Append installation instructions to release notes
         run: |
-          cat <<'EOF' >> "${{ steps.release_notes.outputs.release_notes }}"
+          cat <<'EOF' >> release-notes.md
 
           ## Install
 
@@ -148,13 +178,13 @@ jobs:
           prettier
           --no-config --no-editorconfig
           --prose-wrap never --embedded-language-formatting off
-          --write "${{ steps.release_notes.outputs.release_notes }}"
+          --write release-notes.md
 
       - name: Publish release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
-          body_path: ${{ steps.release_notes.outputs.release_notes }}
+          body_path: release-notes.md
           generate_release_notes: false
           files: |
             ./dist/release/unfbackup.py

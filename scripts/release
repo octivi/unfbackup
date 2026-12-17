@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026  IMAGIN sp. z o.o.
+# SPDX-FileContributor: Marcin Engelmann <mengelmann@octivi.com>
+# SPDX-License-Identifier: MIT
+#
+# Prepare an unfbackup release and push its commit and annotated tag together.
+
+# >>> OBB:BEGIN variant=header source=local version=v1.3.0
+################################################################################
+# Octivi Bash Boilerplate (OBB) Header
+# Part of Octivi Bash Boilerplate https://github.com/octivi/bash-boilerplate
+################################################################################
+# Unofficial Bash "Strict Mode"
+# http://redsymbol.net/articles/unofficial-bash-strict-mode/
+set -o errexit -o nounset -o pipefail
+# Define common constants regardless if they are used in the script
+__my_name="$(basename -- "${BASH_SOURCE[0]}")"
+readonly __my_name
+__my_dir="$(dirname -- "${BASH_SOURCE[0]}")"
+__my_dir="$(CDPATH='' cd -- "${__my_dir}" && pwd)"
+readonly __my_dir
+__my_path="${__my_dir}/${__my_name}"
+# shellcheck disable=SC2034
+readonly __my_path
+__my_args="$*"
+# shellcheck disable=SC2034
+readonly __my_args
+# Set IFS to just newline and tab
+IFS=$'\n\t'
+################################################################################
+# <<< OBB:END
+
+lock_path=''
+
+usage() {
+  cat <<EOF
+Usage: ${__my_name} <tag>
+       ${__my_name} --help
+
+Run on main after preparing the release notes in CHANGELOG.md.
+Commit or set aside changes to other files before releasing.
+For example: ${__my_name} v1.4.0
+EOF
+}
+
+fail() {
+  printf 'ERROR: %s\n' "$2" >&2
+  exit "$1"
+}
+
+main() {
+  # Accept release tags with optional prerelease and build suffixes.
+  local tag_pattern='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+  if [[ $# -eq 1 && ( $1 == -h || $1 == --help ) ]]; then
+    usage
+    return
+  fi
+  [[ $# -eq 1 && $1 =~ ${tag_pattern} ]] || fail 2 "Provide one release tag, for example v1.4.0."
+
+  local tag="$1"
+  local tag_ref="refs/tags/${tag}"
+  local branch_ref='refs/heads/main'
+  local release_message="chore: release ${tag}"
+  local checked_out_ref changelog_changes commit changes commit_subject tag_object tagged_commit
+  cd -- "${__my_dir}/.."
+
+  # The release commit advances the checked-out branch, which must be main.
+  checked_out_ref=$(git symbolic-ref --quiet HEAD) || fail 1 "Check out main first."
+  [[ "${checked_out_ref}" == "${branch_ref}" ]] || fail 1 "Check out main first."
+  # Verify the push destination before creating any local commits or tags.
+  git remote get-url --push origin > /dev/null
+
+  # Creating a lock directory in Git's metadata serializes releases in this checkout.
+  lock_path=$(git rev-parse --git-path unfbackup-release.lock)
+  mkdir -- "${lock_path}" || fail 1 "Cannot acquire the release lock at ${lock_path}."
+  # Route interruptions through the EXIT trap so they release the lock too.
+  trap 'rmdir -- "${lock_path}"' EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+
+  # The caller can leave release notes pending in CHANGELOG.md.
+  changes=$(git status --porcelain --untracked-files=all -- . ':(exclude)CHANGELOG.md')
+  [[ -z "${changes}" ]] || fail 1 "Commit or set aside changes outside CHANGELOG.md before releasing."
+  [[ -f CHANGELOG.md && ! -L CHANGELOG.md ]] || fail 1 "CHANGELOG.md must be a regular file."
+  changelog_changes=$(git status --porcelain -- CHANGELOG.md)
+
+  commit=$(git rev-parse "${branch_ref}")
+  # A rejected push can leave a local tag ready to retry.
+  if git show-ref --verify --quiet "${tag_ref}"; then
+    [[ -z "${changelog_changes}" ]] || fail 1 "CHANGELOG.md has changed since ${tag} was prepared."
+    # Keep the tag object's ID for the push and resolve its target to verify the commit.
+    tag_object=$(git rev-parse --verify "${tag_ref}^{tag}") || fail 1 "${tag} already exists as a lightweight tag."
+    tagged_commit=$(git rev-parse --verify "${tag_object}^{commit}")
+    [[ "${tagged_commit}" == "${commit}" ]] || fail 1 "${tag} already points to a different commit."
+  else
+    commit_subject=$(git show -s --format=%s "${commit}")
+    # Reuse a release commit left by an interrupted tagging step when its files match.
+    if [[ "${commit_subject}" != "${release_message}" ]] ||
+      ! git diff --quiet HEAD -- CHANGELOG.md; then
+      # Limit the commit to release files and allow it when those files were already committed.
+      git commit --only --allow-empty -m "${release_message}" -- CHANGELOG.md
+    fi
+    # Check for changes from commit hooks or edits made while preparing the release.
+    changes=$(git status --porcelain --untracked-files=all)
+    [[ -z "${changes}" ]] || fail 1 "The working tree changed while preparing the release."
+    commit=$(git rev-parse "${branch_ref}")
+    git tag -a -m "${release_message}" "${tag}" "${commit}"
+    tag_object=$(git rev-parse --verify "${tag_ref}^{tag}")
+  fi
+
+  # Publish the recorded commit and tag object together, with no extra tags.
+  git push --atomic --no-follow-tags origin "${commit}:${branch_ref}" "${tag_object}:${tag_ref}" ||
+    fail 1 "Push failed. Resolve the Git error and rerun ${__my_name} ${tag} to retry."
+}
+
+main "$@"

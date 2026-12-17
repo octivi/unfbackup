@@ -232,30 +232,34 @@ The script uses fixed UniFi OS controller paths:
 
 ## Releasing
 
-Start on `main` with a clean working tree and the commits you want to release. Add a dated entry to
-[CHANGELOG.md](CHANGELOG.md) using the version without the `v` prefix. For `v1.3.0`, use
+Start on `main` with the commits you want to release. Add a dated entry at the top of
+[CHANGELOG.md](CHANGELOG.md) using the version without the `v` prefix. For tag `v1.3.0`, use
 `## [1.3.0] - YYYY-MM-DD`, replace `YYYY-MM-DD` with the release date, and add this link reference
-at the end of the changelog:
+at the end of the changelog.
 
 ```markdown
 [1.3.0]: https://github.com/octivi/unfbackup/releases/tag/v1.3.0
 ```
 
-Run the following block in one shell session. Set `tag` to the version you are releasing, including
-the `v` prefix. The commands commit the changelog, create an annotated tag on that commit, and push
-`main` and the tag atomically. The remote accepts both updates or rejects both.
+Commit or set aside changes to other files, then run the release script with the tag you want to
+publish.
 
-```sh
-tag=v1.3.0
-git add -- CHANGELOG.md &&
-  git commit -m "docs: prepare changelog for $tag" &&
-  git tag -a "$tag" -m "chore: release $tag" &&
-  git push --atomic --no-follow-tags origin refs/heads/main "refs/tags/$tag"
+```bash
+./scripts/release v1.3.0
 ```
 
-The tag push starts the [Release workflow](.github/workflows/release.yml). Verify that it publishes
-the tagged image to GHCR for `linux/amd64` and `linux/arm64` and then creates a
-[GitHub release](https://github.com/octivi/unfbackup/releases) with the changelog notes,
+The script records any pending changelog changes in a single release commit,
+`chore: release v1.3.0`. It creates an annotated tag on that commit and pushes `main` and the tag to
+`origin` atomically. If the push fails, resolve the Git error and rerun the same command to retry
+with the local tag.
+
+The tag push starts the [Release workflow](.github/workflows/release.yml). It runs the
+[Tests workflow](.github/workflows/tests.yml) on the tagged commit and generates the release notes
+from the changelog. Both jobs must succeed before it publishes the Docker image. The push to `main`
+can trigger its own checks in parallel.
+
+Verify that it publishes the tagged image to GHCR for `linux/amd64` and `linux/arm64` and then
+creates a [GitHub release](https://github.com/octivi/unfbackup/releases) with the changelog notes,
 `unfbackup.py`, the `unfbackup-<tag>.tar.gz` archive, and a `.sha256` checksum file for each of the
 two artifacts.
 
