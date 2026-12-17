@@ -89,7 +89,8 @@ current shell session after the script exits.
 ## Docker
 
 GitHub Actions publishes the image to GitHub Container Registry for `linux/amd64` and `linux/arm64`
-when a release tag is pushed. Replace `vX.Y.Z` with the tag from the release's `docker pull` command.
+when a release tag is pushed. Replace `vX.Y.Z` with the tag from the release's `docker pull`
+command.
 
 To build the image locally, run this command from a source checkout or extracted release archive.
 
@@ -228,3 +229,32 @@ The script uses fixed UniFi OS controller paths:
 - logout: `POST /api/auth/logout`
 - login body: `{"username":"...","password":"..."}`
 - logout CSRF: `X-CSRF-Token` returned by login and sent to the logout request
+
+## Releasing
+
+Start on `main` with a clean working tree and the commits you want to release. Add a dated entry to
+[CHANGELOG.md](CHANGELOG.md) using the version without the `v` prefix. For `v1.3.0`, use
+`## [1.3.0] - YYYY-MM-DD`, replace `YYYY-MM-DD` with the release date, and add this link reference
+at the end of the changelog:
+
+```markdown
+[1.3.0]: https://github.com/octivi/unfbackup/releases/tag/v1.3.0
+```
+
+Run the following block in one shell session. Set `tag` to the version you are releasing, including
+the `v` prefix. The commands commit the changelog, create an annotated tag on that commit, and push
+`main` and the tag atomically. The remote accepts both updates or rejects both.
+
+```sh
+tag=v1.3.0
+git add -- CHANGELOG.md &&
+  git commit -m "docs: prepare changelog for $tag" &&
+  git tag -a "$tag" -m "chore: release $tag" &&
+  git push --atomic --no-follow-tags origin refs/heads/main "refs/tags/$tag"
+```
+
+The tag push starts the [Release workflow](.github/workflows/release.yml). Verify that it publishes
+the tagged image to GHCR for `linux/amd64` and `linux/arm64` and then creates a
+[GitHub release](https://github.com/octivi/unfbackup/releases) with the changelog notes,
+`unfbackup.py`, the `unfbackup-<tag>.tar.gz` archive, and a `.sha256` checksum file for each of the
+two artifacts.
