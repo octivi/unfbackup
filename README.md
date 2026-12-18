@@ -77,6 +77,13 @@ transfer length when Content-Length is available. An existing backup is atomical
 after these checks and a successful write. Binary responses without a declared length are supported.
 These checks cannot establish the validity or restorability of the backup archive itself.
 
+HTTP requests use a 10-second connection timeout and a 60-second read inactivity timeout.
+A separate 9-minute elapsed-time limit covers login and backup download, even while data keeps
+arriving. If login succeeded, logout is attempted with its own 60-second elapsed-time limit.
+The combined budget is 10 minutes, with cleanup on timeout. An interrupted download preserves
+any existing backup and removes its temporary file. The elapsed-time limits use Unix signals
+and require running the Python script on a Unix-like system.
+
 Set `UNFBACKUP_ALLOW_INSECURE_TLS` to `1`, `true`, or `yes` to ignore TLS certificate verification
 errors. This is useful for HTTPS controllers with self-signed certificates, but it lowers connection
 security and should only be used when you trust the controller and network path.
@@ -172,6 +179,9 @@ the cleaner option is usually to keep scheduling in a systemd timer or host cron
 embedding a cron daemon inside it.
 
 ## systemd
+
+The service has a 11-minute startup timeout, leaving time for cleanup after the script's
+10-minute operation budget.
 
 The shipped unit files are ready to use with these fixed paths:
 

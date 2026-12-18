@@ -8,6 +8,7 @@
 
 import gzip
 import os
+import signal
 import sys
 import zlib
 from contextlib import contextmanager, nullcontext
@@ -20,7 +21,10 @@ import requests
 from urllib3.exceptions import HTTPError, InsecureRequestWarning
 
 
-TIMEOUT = 60
+CONNECT_TIMEOUT = 10
+READ_TIMEOUT = 60
+BACKUP_TIMEOUT = 9 * 60
+LOGOUT_TIMEOUT = 60
 CHUNK_SIZE = 64 * 1024
 TRUTHY = {"1", "true", "yes"}
 
@@ -52,9 +56,26 @@ def dest_filename(value):
 
 
 @contextmanager
+def operation_timeout(seconds, operation):
+    # A socket read timeout cannot interrupt a continuously flowing response.
+    def expired(signum, frame):
+        raise BackupError(f"{operation} exceeded its {seconds}-second time limit")
+
+    previous_handler = signal.signal(signal.SIGALRM, expired)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, seconds)
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous_handler)
+
+
+@contextmanager
 def request(session, method, url, **kwargs):
     try:
-        with session.request(method, url, timeout=TIMEOUT, allow_redirects=False, **kwargs) as response:
+        with session.request(
+            method, url, timeout=(CONNECT_TIMEOUT, READ_TIMEOUT), allow_redirects=False, **kwargs
+        ) as response:
             response.raise_for_status()
             if not 200 <= response.status_code < 300:
                 raise BackupError(f"{method} {url} failed: unexpected HTTP status {response.status_code}")
@@ -136,33 +157,37 @@ def run_backup():
 
     with requests.Session() as session:
         session.verify = verify_tls
-        with request(
-            session,
-            "POST",
-            urljoin(controller, "api/auth/login"),
-            json={"username": username, "password": password},
-        ) as login:
-            csrf_token = login.headers.get("X-CSRF-Token")
-            if not csrf_token:
-                raise BackupError("login response did not include X-CSRF-Token")
-
+        csrf_token = None
         output_path = None
         try:
-            output_path = download_backup(session, controller, dest_dir, configured_filename)
-            print(output_path)
-        finally:
-            try:
+            with operation_timeout(BACKUP_TIMEOUT, "backup"):
                 with request(
                     session,
                     "POST",
-                    urljoin(controller, "api/auth/logout"),
-                    headers={"X-CSRF-Token": csrf_token},
-                ):
-                    pass
-            except BackupError as error:
-                if output_path is not None:
-                    raise BackupError(f"backup saved to {output_path}, but logout failed: {error}") from error
-                print(f"unfbackup: logout failed: {error}", file=sys.stderr)
+                    urljoin(controller, "api/auth/login"),
+                    json={"username": username, "password": password},
+                ) as login:
+                    csrf_token = login.headers.get("X-CSRF-Token")
+                    if not csrf_token:
+                        raise BackupError("login response did not include X-CSRF-Token")
+
+                output_path = download_backup(session, controller, dest_dir, configured_filename)
+                print(output_path)
+        finally:
+            if csrf_token:
+                try:
+                    with operation_timeout(LOGOUT_TIMEOUT, "logout"):
+                        with request(
+                            session,
+                            "POST",
+                            urljoin(controller, "api/auth/logout"),
+                            headers={"X-CSRF-Token": csrf_token},
+                        ):
+                            pass
+                except BackupError as error:
+                    if output_path is not None:
+                        raise BackupError(f"backup saved to {output_path}, but logout failed: {error}") from error
+                    print(f"unfbackup: logout failed: {error}", file=sys.stderr)
 
 
 def main():

@@ -8,6 +8,8 @@
 import errno
 import gzip
 import os
+import signal
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import BytesIO, StringIO
@@ -28,6 +30,21 @@ def response(status=200, headers=None, body=b""):
         status=status,
         preload_content=False,
         enforce_content_length=False,
+    )
+
+
+class SlowStream(BytesIO):
+    def read(self, size=-1):
+        time.sleep(0.02)
+        return super().read(size)
+
+
+def slow_response(headers=None):
+    return HTTPResponse(
+        SlowStream(b"x" * (50 * unfbackup.CHUNK_SIZE)),
+        status=200,
+        headers=headers,
+        preload_content=False,
     )
 
 
@@ -85,6 +102,7 @@ class BackupTest(unittest.TestCase):
             [endpoints[step] for step in expected_steps],
         )
         for step, call in zip(expected_steps, calls):
+            self.assertEqual(call.kwargs["timeout"], (unfbackup.CONNECT_TIMEOUT, unfbackup.READ_TIMEOUT))
             if step == "download":
                 self.assertTrue(call.kwargs["stream"])
                 self.assertEqual(call.args[1].headers["Accept-Encoding"], "identity")
@@ -175,6 +193,48 @@ class BackupTest(unittest.TestCase):
         self.assertEqual((status, stdout), (1, ""))
         self.assertIn("api/backup/download failed", stderr)
         self.assert_backup(b"previous backup")
+
+    def test_backup_timeout_preserves_previous_backup_and_allows_next_run(self):
+        previous_handler = signal.getsignal(signal.SIGALRM)
+        with patch("unfbackup.BACKUP_TIMEOUT", 0.15):
+            status, stdout, stderr = self.run_requests(
+                [
+                    response(headers={"X-CSRF-Token": "token"}),
+                    slow_response(headers={"Filename": "controller.unf"}),
+                    response(),
+                ],
+                ["login", "download", "logout"],
+            )
+        self.assertEqual((status, stdout), (1, ""))
+        self.assertIn("backup exceeded", stderr)
+        self.assert_backup(b"previous backup")
+        self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0, 0))
+        self.assertEqual(signal.getsignal(signal.SIGALRM), previous_handler)
+        self.assertEqual(self.run_backup(b"next backup"), (0, f"{self.output}\n", ""))
+        self.assert_backup(b"next backup")
+
+    def test_login_timeout_stops_before_download(self):
+        with patch("unfbackup.BACKUP_TIMEOUT", 0.15):
+            status, stdout, stderr = self.run_requests(
+                [slow_response(headers={"X-CSRF-Token": "token"})], ["login"],
+            )
+        self.assertEqual((status, stdout), (1, ""))
+        self.assertIn("backup exceeded", stderr)
+        self.assert_backup(b"previous backup")
+
+    def test_logout_timeout_reports_saved_backup(self):
+        with patch("unfbackup.LOGOUT_TIMEOUT", 0.15):
+            status, stdout, stderr = self.run_requests(
+                [
+                    response(headers={"X-CSRF-Token": "token"}),
+                    response(headers={"Filename": "controller.unf"}, body=b"new backup"),
+                    slow_response(),
+                ],
+                ["login", "download", "logout"],
+            )
+        self.assertEqual((status, stdout), (1, f"{self.output}\n"))
+        self.assertIn("but logout failed: logout exceeded", stderr)
+        self.assert_backup(b"new backup")
 
     def test_write_error_preserves_previous_backup(self):
         error = OSError(errno.ENOSPC, "No space left on device")

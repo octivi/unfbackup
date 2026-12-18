@@ -14,6 +14,7 @@ Wants=local-fs.target network-online.target
 
 [Service]
 Type=oneshot
+TimeoutStartSec=11min
 User=unfbackup
 Group=unfbackup
 WorkingDirectory=/opt/unfbackup
