@@ -200,20 +200,26 @@ From a source checkout or extracted release package, install for systemd-based h
 
 ```sh
 id -u unfbackup >/dev/null 2>&1 || sudo useradd --system --home-dir /opt/unfbackup --shell /usr/sbin/nologin unfbackup
-sudo install -d -o unfbackup -g unfbackup -m 0755 /opt/unfbackup
+sudo install -d -o root -g root -m 0755 /opt/unfbackup
 sudo install -d -o unfbackup -g unfbackup -m 0700 /var/backups/unfbackup
-sudo install -m 0755 unfbackup.py /opt/unfbackup/unfbackup.py
-sudo python3 -m venv /opt/unfbackup/.venv
-sudo /opt/unfbackup/.venv/bin/pip install -r requirements.txt
-sudo install -m 0600 .env.example /opt/unfbackup/.env
-sudo chown root:unfbackup /opt/unfbackup/.env
-sudo chmod 0640 /opt/unfbackup/.env
+sudo install -o root -g root -m 0755 unfbackup.py /opt/unfbackup/unfbackup.py
+sudo sh -c 'umask 022; python3 -m venv /opt/unfbackup/.venv && /opt/unfbackup/.venv/bin/pip install -r requirements.txt'
+if ! sudo test -e /opt/unfbackup/.env; then
+  sudo install -o root -g root -m 0600 .env.example /opt/unfbackup/.env
+fi
+sudo chown root:root /opt/unfbackup/.env
+sudo chmod 0600 /opt/unfbackup/.env
 sudo install -m 0644 systemd/unfbackup.service /etc/systemd/system/unfbackup.service
 sudo install -m 0644 systemd/unfbackup.timer /etc/systemd/system/unfbackup.timer
 sudo systemctl daemon-reload
 ```
 
-Edit `/opt/unfbackup/.env`:
+The installation directory, script, virtual environment and configuration are owned by root.
+The service account owns the backup directory (mode `0700`). systemd reads the
+root-only configuration file (mode `0600`) and passes its variables to the service. Repeat the
+installation commands to update the application while preserving the existing configuration.
+
+Edit `/opt/unfbackup/.env` using `sudoedit /opt/unfbackup/.env`:
 
 ```sh
 UNFBACKUP_USERNAME=user

@@ -22,12 +22,10 @@ RUN groupadd --gid "${UNFBACKUP_GID}" unfbackup \
     && mkdir -p /backup \
     && chown unfbackup:unfbackup /backup
 
-COPY requirements.txt .
+COPY --chmod=0644 requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY unfbackup.py .
-RUN chmod 0755 /opt/unfbackup/unfbackup.py \
-    && chown -R unfbackup:unfbackup /opt/unfbackup
+COPY --chmod=0755 unfbackup.py .
 
 USER ${UNFBACKUP_UID}:${UNFBACKUP_GID}
 
