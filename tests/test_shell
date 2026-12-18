@@ -47,8 +47,6 @@ done
 shellcheck --version
 echo
 
-# Pass the awk program to awk without shell expansion.
-# shellcheck disable=SC2016
 find "${paths[@]}" \
   -type d \( -name .git -o -name .venv \) -prune -o \
   -type f -exec awk '
