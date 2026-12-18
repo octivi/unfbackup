@@ -13,6 +13,14 @@ from tempfile import TemporaryDirectory
 class ReleaseTagTests(unittest.TestCase):
     release_entry = "## [1.2.3] - 2026-12-18\n\n- Fix a bug.\n"
     previous_entry = "## [1.2.2] - 2026-12-17\n\n- Previous release.\n"
+    readme_before = (
+        "# Quick Start\n\nrelease_tag=v1.2.2\n\n"
+        "# Docker\n\nrelease_tag=vX.Y.Z\n\n"
+        "./scripts/release v1.3.0\n"
+    )
+    readme_after = readme_before.replace("release_tag=v1.2.2", "release_tag=v1.2.3").replace(
+        "release_tag=vX.Y.Z", "release_tag=v1.2.3",
+    )
     invalid_tags = (
         "v01.02.03", "v01.2.3", "v1.02.3", "v1.2.03",
         "v1.2.3-rc.1", "v1.2.3-rc.1+build.2", "v1.2.3+build.2",
@@ -35,6 +43,8 @@ class ReleaseTagTests(unittest.TestCase):
         (self.repo / "scripts").mkdir()
         shutil.copy2(Path(__file__).parent / "scripts/release", self.repo / "scripts/release")
         (self.repo / "CHANGELOG.md").write_text("# Changelog\n")
+        self.readme = self.repo / "README.md"
+        self.readme.write_text(self.readme_before)
         self.git("add", ".")
         self.git("commit", "-m", "Initial commit")
         self.git("push", "origin", "main")
@@ -67,6 +77,7 @@ class ReleaseTagTests(unittest.TestCase):
         self.assertEqual(self.git("--git-dir", str(self.origin), "rev-parse", "main"), commit)
         self.assertEqual(self.git("--git-dir", str(self.origin), "rev-parse", "v1.2.3^{commit}"), commit)
         self.assertEqual(self.git("show", "v1.2.3:CHANGELOG.md"), self.changelog.read_text().strip())
+        self.assertEqual(self.git("show", "v1.2.3:README.md"), self.readme_after.strip())
 
     def test_invalid_tags_leave_repositories_unchanged(self):
         before = self.repository_state()
@@ -143,6 +154,20 @@ class ReleaseTagTests(unittest.TestCase):
     def test_previously_committed_changelog_can_be_released(self):
         self.git("add", "CHANGELOG.md")
         self.git("commit", "-m", "Prepare release notes")
+        self.release_and_check_publication()
+
+    def test_unrelated_readme_edits_are_rejected(self):
+        edited_readme = self.readme_before + "\nUnrelated changes.\n"
+        self.readme.write_text(edited_readme)
+        before = self.repository_state()
+        result = self.release("v1.2.3")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("README.md", result.stderr)
+        self.assertEqual(self.repository_state(), before)
+        self.assertEqual(self.readme.read_text(), edited_readme)
+
+    def test_retry_with_pending_generated_readme(self):
+        self.readme.write_text(self.readme_after)
         self.release_and_check_publication()
 
     def test_retry_after_rejected_push(self):

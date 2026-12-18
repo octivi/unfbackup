@@ -118,7 +118,8 @@ main() {
   local tag_ref="refs/tags/${tag}"
   local branch_ref='refs/heads/main'
   local release_message="chore: release ${tag}"
-  local checked_out_ref changelog_changes commit changes commit_subject tag_object tagged_commit
+  local readme_update="s/^release_tag=v([0-9]+\.[0-9]+\.[0-9]+|X\.Y\.Z)$/release_tag=${tag}/"
+  local checked_out_ref release_changes readme_changes commit changes commit_subject tag_object tagged_commit
   cd -- "${__my_dir}/.."
 
   # The release commit advances the checked-out branch, which must be main.
@@ -139,25 +140,39 @@ main() {
   validate_changelog "${tag}"
 
   # The caller can leave release notes pending in CHANGELOG.md.
-  changes=$(git status --porcelain --untracked-files=all -- . ':(exclude)CHANGELOG.md')
+  changes=$(git status --porcelain --untracked-files=all -- . ':(exclude)CHANGELOG.md' ':(exclude)README.md')
   [[ -z "${changes}" ]] || fail 1 "Commit or set aside changes outside CHANGELOG.md before releasing."
-  changelog_changes=$(git status --porcelain -- CHANGELOG.md)
+  # Allow an unfinished release to leave its generated README update pending.
+  [[ -f README.md && ! -L README.md ]] ||
+    fail 1 "README.md must be a regular file."
+  readme_changes=$(git status --porcelain -- README.md)
+  if [[ -n "${readme_changes}" ]]; then
+    git diff --cached --quiet -- README.md ||
+      fail 1 "Commit or set aside staged changes to README.md before releasing."
+    readme_changes=$(git diff --summary -- README.md)
+    [[ -z "${readme_changes}" ]] ||
+      fail 1 "Commit or set aside changes to README.md before releasing."
+    git show HEAD:README.md | sed -E "${readme_update}" | cmp -s - README.md ||
+      fail 1 "Commit or set aside changes to README.md before releasing."
+  fi
+  release_changes=$(git status --porcelain -- CHANGELOG.md README.md)
 
   commit=$(git rev-parse "${branch_ref}")
   # A rejected push can leave a local tag ready to retry.
   if git show-ref --verify --quiet "${tag_ref}"; then
-    [[ -z "${changelog_changes}" ]] || fail 1 "CHANGELOG.md has changed since ${tag} was prepared."
+    [[ -z "${release_changes}" ]] || fail 1 "Release files have changed since ${tag} was prepared."
     # Keep the tag object's ID for the push and resolve its target to verify the commit.
     tag_object=$(git rev-parse --verify "${tag_ref}^{tag}") || fail 1 "${tag} already exists as a lightweight tag."
     tagged_commit=$(git rev-parse --verify "${tag_object}^{commit}")
     [[ "${tagged_commit}" == "${commit}" ]] || fail 1 "${tag} already points to a different commit."
   else
+    sed -i -E "${readme_update}" README.md
     commit_subject=$(git show -s --format=%s "${commit}")
     # Reuse a release commit left by an interrupted tagging step when its files match.
     if [[ "${commit_subject}" != "${release_message}" ]] ||
-      ! git diff --quiet HEAD -- CHANGELOG.md; then
+      ! git diff --quiet HEAD -- CHANGELOG.md README.md; then
       # Limit the commit to release files and allow it when those files were already committed.
-      git commit --only --allow-empty -m "${release_message}" -- CHANGELOG.md
+      git commit --only --allow-empty -m "${release_message}" -- CHANGELOG.md README.md
     fi
     # Check for changes from commit hooks or edits made while preparing the release.
     changes=$(git status --porcelain --untracked-files=all)

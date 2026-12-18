@@ -24,6 +24,18 @@ The script has been tested on CloudKey Gen 2 with:
 The configured UniFi OS user must have the `Super Admin` role. Accounts with lower privileges cannot
 create and download the controller backup.
 
+Download the release archive, verify its checksum and extract it. If you already have a source
+checkout, continue with the virtual environment setup below.
+
+```sh
+release_tag=v1.0.2
+curl -fsSLO "https://github.com/octivi/unfbackup/releases/download/${release_tag}/unfbackup-${release_tag}.tar.gz" \
+  && curl -fsSLO "https://github.com/octivi/unfbackup/releases/download/${release_tag}/unfbackup-${release_tag}.tar.gz.sha256" \
+  && sha256sum -c "unfbackup-${release_tag}.tar.gz.sha256" \
+  && tar -xzf "unfbackup-${release_tag}.tar.gz" \
+  && cd "unfbackup-${release_tag}"
+```
+
 Create a virtual environment and install dependencies:
 
 ```sh
@@ -112,7 +124,7 @@ current shell session after the script exits.
 ## Docker
 
 GitHub Actions publishes the image to GitHub Container Registry for `linux/amd64` and `linux/arm64`
-when a release tag is pushed. Replace `vX.Y.Z` with the tag from the release's `docker pull`
+when a release tag is pushed. Set `release_tag` to the tag from your chosen release's `docker pull`
 command.
 
 To build the image locally, run this command from a source checkout or extracted release archive.
@@ -124,6 +136,7 @@ docker build -t unfbackup .
 For a local build, use `unfbackup` as the image name in the following `docker run` command.
 
 ```sh
+release_tag=vX.Y.Z
 mkdir -p backup
 docker run --rm \
   -e UNFBACKUP_USERNAME='user' \
@@ -131,7 +144,7 @@ docker run --rm \
   -e UNFBACKUP_CONTROLLER_URL='https://controller.example.com' \
   -e UNFBACKUP_DEST_DIR='/backup' \
   -v "$PWD/backup:/backup" \
-  ghcr.io/octivi/unfbackup:vX.Y.Z
+  "ghcr.io/octivi/unfbackup:${release_tag}"
 ```
 
 The container runs as the non-root user `unfbackup` with UID/GID `10001`. The mounted destination
@@ -284,10 +297,11 @@ publish.
 ```
 
 The script first checks that the changelog starts with a unique, dated release entry matching the
-requested tag and containing release notes. It records any pending changelog changes in a single
-release commit, `chore: release v1.3.0`. It creates an annotated tag on that commit and pushes
-`main` and the tag to `origin` atomically. If the push fails, resolve the Git error and rerun the
-same command to retry with the local tag.
+requested tag and containing release notes. It updates the release tags in the README examples and
+records them together with any pending changelog changes in a single release commit,
+`chore: release v1.3.0`. It creates an annotated tag on that commit and pushes `main` and the tag to
+`origin` atomically. If the push fails, resolve the Git error and rerun the same command to retry
+with the local tag.
 
 The tag push starts the [Release workflow](.github/workflows/release.yml). It runs the
 [Tests workflow](.github/workflows/tests.yml) on the tagged commit and checks the tag and changelog
