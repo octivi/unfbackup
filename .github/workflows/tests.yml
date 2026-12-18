@@ -18,7 +18,7 @@ name: Tests
   workflow_call:
 
 jobs:
-  tests:
+  linters:
     name: Run linters
     runs-on: ubuntu-slim
     steps:
@@ -37,3 +37,23 @@ jobs:
 
           - name: Validate Shell scripts (Shellcheck)
             run: ./tests/test_shell
+
+  tests:
+    name: Run Python tests
+    runs-on: ubuntu-slim
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v7
+
+      - name: Install Python using mise
+        uses: jdx/mise-action@v5
+        with:
+          install_args: python
+
+      - name: Install Python dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -r requirements.txt
+
+      - name: Run unit tests
+        run: .venv/bin/python -m unittest discover -v
