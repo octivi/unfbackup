@@ -118,6 +118,20 @@ validate_changelog() {
   fi
 }
 
+validate_changelog_changes() {
+  local staged_status=0 unstaged_status=0
+
+  # git commit --only reads the working tree and overwrites staged contents.
+  git diff --cached --quiet -- CHANGELOG.md || staged_status=$?
+  (( staged_status <= 1 )) || fail 1 "Cannot check staged changes to CHANGELOG.md (Git exit ${staged_status})."
+  git diff --quiet -- CHANGELOG.md || unstaged_status=$?
+  (( unstaged_status <= 1 )) || fail 1 "Cannot check unstaged changes to CHANGELOG.md (Git exit ${unstaged_status})."
+
+  if (( staged_status == 1 && unstaged_status == 1 )); then
+    fail 1 "CHANGELOG.md has both staged and unstaged changes. Review 'git diff --cached -- CHANGELOG.md' and 'git diff -- CHANGELOG.md', reconcile the versions and retry."
+  fi
+}
+
 main() {
   if [[ $# -eq 1 && ( $1 == -h || $1 == --help ) ]]; then
     usage
@@ -161,6 +175,7 @@ main() {
   trap 'exit 143' TERM
 
   validate_changelog "${tag}"
+  validate_changelog_changes
 
   # The caller can leave release notes pending in CHANGELOG.md.
   changes=$(git status --porcelain --untracked-files=all -- . ':(exclude)CHANGELOG.md' ':(exclude)README.md')

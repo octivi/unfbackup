@@ -190,6 +190,77 @@ class ReleaseTagTests(unittest.TestCase):
         self.git("commit", "-m", "Prepare release notes")
         self.release_and_check_publication()
 
+    def assert_release_refused_without_changes(self, *messages):
+        before = self.repository_state()
+        head = self.git("rev-parse", "HEAD")
+        staged = self.git("show", ":CHANGELOG.md")
+        working = self.changelog.read_bytes()
+        readme = self.readme.read_bytes()
+        result = self.release("v1.2.3")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout, "")
+        for message in messages:
+            self.assertIn(message, result.stderr)
+        self.assertEqual(self.repository_state(), before)
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+        self.assertEqual(self.git("show", ":CHANGELOG.md"), staged)
+        self.assertEqual(self.changelog.read_bytes(), working)
+        self.assertEqual(self.readme.read_bytes(), readme)
+        self.assertFalse((self.repo / ".git/unfbackup-release.lock").exists())
+
+    def reject_partially_staged_changelog_and_retry(self):
+        head = self.git("rev-parse", "HEAD")
+        working = self.changelog.read_text()
+        self.changelog.write_text(working.replace("Fix a bug.", "Staging-only text."))
+        self.git("add", "CHANGELOG.md")
+        self.changelog.write_text(working)
+        self.assertEqual(self.git("status", "--short", "--", "CHANGELOG.md"), "MM CHANGELOG.md")
+        self.assert_release_refused_without_changes(
+            "git diff --cached -- CHANGELOG.md", "git diff -- CHANGELOG.md",
+        )
+        self.git("add", "CHANGELOG.md")
+        self.release_and_check_publication()
+        self.assertEqual(self.git("rev-parse", "HEAD^"), head)
+
+    def test_partially_staged_changelog_is_rejected(self):
+        self.reject_partially_staged_changelog_and_retry()
+
+    def test_partially_staged_changelog_after_rejected_commit(self):
+        head = self.git("rev-parse", "HEAD")
+        self.git("add", "CHANGELOG.md")
+        hook = self.repo / ".git/hooks/pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        result = self.release("v1.2.3")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+        self.assertEqual(self.readme.read_text(), self.readme_after)
+        hook.unlink()
+        self.reject_partially_staged_changelog_and_retry()
+
+    def test_git_diff_failures_leave_repositories_unchanged(self):
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        git_wrapper = bin_dir / "git"
+        git_wrapper.write_text(
+            '#!/bin/sh\n'
+            'if [ "$*" = "$FAIL_DIFF_ARGS" ]; then exit 128; fi\n'
+            'exec "$REAL_GIT" "$@"\n'
+        )
+        git_wrapper.chmod(0o755)
+        self.env["REAL_GIT"] = shutil.which("git")
+        self.env["PATH"] = str(bin_dir) + os.pathsep + self.env["PATH"]
+        for layer, args in (
+            ("staged", "diff --cached --quiet -- CHANGELOG.md"),
+            ("unstaged", "diff --quiet -- CHANGELOG.md"),
+        ):
+            with self.subTest(layer=layer):
+                self.env["FAIL_DIFF_ARGS"] = args
+                self.assert_release_refused_without_changes(
+                    f"Cannot check {layer} changes to CHANGELOG.md (Git exit 128)",
+                )
+
     def test_unrelated_readme_edits_are_rejected(self):
         edited_readme = self.readme_before + "\nUnrelated changes.\n"
         self.readme.write_text(edited_readme)
