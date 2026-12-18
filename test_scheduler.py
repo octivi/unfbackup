@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: 2026  IMAGIN sp. z o.o.
+# SPDX-FileContributor: Marcin Engelmann <mengelmann@octivi.com>
+# SPDX-License-Identifier: MIT
+
+import json
+import os
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+
+class SchedulerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which("docker") or subprocess.run(
+            ["docker", "compose", "version"], capture_output=True,
+        ).returncode:
+            raise unittest.SkipTest("Docker Compose CLI is unavailable")
+
+        # Render the actual service command with dummy credentials and no local .env.
+        env = dict(os.environ, UNFBACKUP_USERNAME="test", UNFBACKUP_PASSWORD="test",
+                   UNFBACKUP_CONTROLLER_URL="https://controller.example.invalid")
+        env.pop("UNFBACKUP_INTERVAL", None)
+        cls.scheduler = cls.render_scheduler(env)
+        cls.empty_interval_scheduler = cls.render_scheduler(dict(env, UNFBACKUP_INTERVAL=""))
+
+    @staticmethod
+    def render_scheduler(env):
+        config = subprocess.check_output(
+            ["docker", "compose", "--env-file", os.devnull, "config", "--format", "json"],
+            cwd=Path(__file__).parent, env=env, text=True,
+        )
+        return json.loads(config)["services"]["scheduler"]
+
+    def run_scheduler(self, interval, backup_status=0):
+        shell, flag, script = self.scheduler["command"]
+        # Stub the backup and sleep commands, stopping after the second wait.
+        stubs = """
+count=0
+python() {
+    printf 'backup\\n'
+    return "$BACKUP_STATUS"
+}
+sleep() {
+    printf 'sleep %s\\n' "$1"
+    count=$((count + 1))
+    if [ "$count" -eq 2 ]; then exit 0; fi
+}
+"""
+        return subprocess.run(
+            [shell, flag, stubs + script.replace("$$", "$")],
+            env=dict(os.environ, UNFBACKUP_INTERVAL=interval, BACKUP_STATUS=str(backup_status)),
+            capture_output=True, text=True, timeout=5,
+        )
+
+    def test_default_and_supported_intervals(self):
+        default = self.scheduler["environment"]["UNFBACKUP_INTERVAL"]
+        self.assertEqual(default, "1d")
+        self.assertEqual(self.empty_interval_scheduler["environment"]["UNFBACKUP_INTERVAL"], "1d")
+        for interval in (default, "1", "10s", "30m", "2h", "002d"):
+            with self.subTest(interval=interval):
+                result = self.run_scheduler(interval)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, f"backup\nsleep {interval}\n" * 2)
+                self.assertEqual(result.stderr, "")
+
+    def test_invalid_intervals_stop_before_backup(self):
+        for interval in ("", "0", "00d", "-1", "1w", "1.5h", "1d\n2", " 1", "1ms"):
+            with self.subTest(interval=interval):
+                result = self.run_scheduler(interval)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("Invalid UNFBACKUP_INTERVAL", result.stderr)
+
+    def test_failed_backup_is_followed_by_wait(self):
+        result = self.run_scheduler("30m", backup_status=1)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "backup\nsleep 30m\n" * 2)
+        self.assertEqual(result.stderr, "unfbackup run failed\n" * 2)
+
+    def test_restart_attempts_are_bounded(self):
+        self.assertEqual(self.scheduler["restart"], "on-failure:3")

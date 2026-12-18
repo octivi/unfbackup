@@ -43,11 +43,20 @@ services:
 
   scheduler:
     <<: *unfbackup-common
-    restart: unless-stopped
+    restart: on-failure:3
     command:
       - sh
       - -ec
       - |
+        valid_interval=false
+        case "$${UNFBACKUP_INTERVAL%[smhd]}" in
+          *[!0-9]*) ;;
+          *[1-9]*) valid_interval=true ;;
+        esac
+        if [ "$$valid_interval" = false ]; then
+          echo "Invalid UNFBACKUP_INTERVAL: expected a positive integer with optional s, m, h or d suffix" >&2
+          exit 2
+        fi
         while true; do
           python /opt/unfbackup/unfbackup.py || echo "unfbackup run failed" >&2
           sleep "$${UNFBACKUP_INTERVAL}"

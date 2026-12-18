@@ -200,8 +200,16 @@ docker compose up -d scheduler
 docker compose logs -f scheduler
 ```
 
-The scheduler service runs the same one-shot backup command in a small loop and waits
-`UNFBACKUP_INTERVAL` between runs. For production systems where you already have host-level systemd,
+The scheduler service runs the same one-shot backup command in a small loop. `UNFBACKUP_INTERVAL`
+defaults to `1d` when unset or empty and must be a positive integer in seconds, optionally followed by `s`
+(seconds), `m` (minutes), `h` (hours), or `d` (days), for example `30m` or `2h`.
+The first backup starts immediately. The interval starts after each attempt finishes, including
+failed backups. An invalid interval exits with status `2` before contacting the controller.
+The scheduler uses `on-failure:3`, allowing at most three automatic restart attempts after an exit
+with an error. After correcting `.env`, run `docker compose up -d scheduler` again. The scheduler
+also needs to be started explicitly after a Docker daemon restart.
+
+For production systems where you already have host-level systemd,
 the cleaner option is usually to keep scheduling in a systemd timer or host cron and call
 `docker compose run --rm unfbackup`. That keeps the application container one-shot and avoids
 embedding a cron daemon inside it.
