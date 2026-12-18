@@ -11,6 +11,7 @@ import os
 import re
 import signal
 import sys
+import unicodedata
 import warnings
 import zlib
 from contextlib import contextmanager, nullcontext
@@ -96,11 +97,24 @@ def base_url(value):
     return value.rstrip("/") + "/"
 
 
+def usable_filename(value):
+    return (
+        bool(value.strip())
+        and value not in {".", ".."}
+        and not any(unicodedata.category(char) in {"Cc", "Zl", "Zp"} for char in value)
+    )
+
+
 def dest_filename(value):
     if not value:
         return None
-    if "/" in value or "\\" in value or value in {".", ".."}:
+    if "/" in value or "\\" in value:
         raise BackupError("UNFBACKUP_DEST_FILENAME must be a file name, not a path")
+    if not usable_filename(value):
+        raise BackupError(
+            "UNFBACKUP_DEST_FILENAME must be a file name (not blank, '.' or '..', "
+            "and without control characters or line breaks)"
+        )
     return value
 
 
@@ -191,12 +205,17 @@ def download_backup(session, controller, dest_dir, configured_filename):
         } or media_type.endswith("+json"):
             raise BackupError(f"download response included unexpected Content-Type: {media_type}")
 
-        filename = response.headers.get("Filename")
-        if not filename:
-            raise BackupError("download response did not include Filename")
+        output_filename = configured_filename
+        if not output_filename:
+            filename = response.headers.get("Filename")
+            if not filename:
+                raise BackupError("download response did not include Filename")
 
-        filename = Path(filename).name
-        output_filename = configured_filename or f"{datetime.now():%Y.%m.%d-%H%M%S}-{filename}"
+            # Preserve an empty or dot basename so it can be rejected as unusable.
+            filename = os.path.basename(filename)
+            if not usable_filename(filename):
+                raise BackupError("download response included an unusable Filename")
+            output_filename = f"{datetime.now():%Y.%m.%d-%H%M%S}-{filename}"
         output_path = dest_dir / output_filename
 
         return save_backup(response, output_path, replace_existing=bool(configured_filename))

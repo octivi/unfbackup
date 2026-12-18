@@ -247,6 +247,19 @@ class BackupTest(unittest.TestCase):
                 self.assertIn("UNFBACKUP_DEST_FILENAME must be a file name", stderr)
                 self.assert_backup(b"previous backup")
 
+    def test_unusable_configured_filenames_stop_before_login(self):
+        for filename in (" ", " \t", "\u00a0", "bad\nname.unf", "bad\rname.unf",
+                         "bad\tname.unf", "bad\x1bname.unf", "bad\x7fname.unf",
+                         "bad\x85name.unf", "bad\u2028name.unf", "bad\u2029name.unf"):
+            with self.subTest(filename=filename):
+                os.environ["UNFBACKUP_DEST_FILENAME"] = filename
+                status, stdout, stderr = self.run_requests([], [])
+                self.assertEqual((status, stdout), (1, ""))
+                self.assertIn("UNFBACKUP_DEST_FILENAME must be a file name", stderr)
+                self.assertEqual(len(stderr.splitlines()), 1)
+                self.assertNotIn("bad", stderr)
+                self.assert_backup(b"previous backup")
+
     def test_missing_csrf_token_stops_before_download(self):
         for headers in ({}, {"X-CSRF-Token": ""}):
             with self.subTest(headers=headers):
@@ -518,10 +531,51 @@ class BackupTest(unittest.TestCase):
                 self.assert_backup(b"previous backup")
 
     def test_missing_filename_preserves_previous_backup(self):
+        del os.environ["UNFBACKUP_DEST_FILENAME"]
         status, stdout, stderr = self.run_backup(b"new backup", headers={})
         self.assertEqual((status, stdout), (1, ""))
         self.assertIn("did not include Filename", stderr)
         self.assert_backup(b"previous backup")
+
+    def test_unusable_download_filenames_preserve_previous_backup(self):
+        os.environ["UNFBACKUP_DEST_FILENAME"] = ""
+        for filename in ("", "/", "//", ".", "..", " ", "\u00a0", "/sub/ ", "/sub/.",
+                         "/sub/..", "/sub/", "bad\x00name.unf", "bad\nname.unf",
+                         "bad\rname.unf", "bad\tname.unf", "bad\x1bname.unf",
+                         "bad\x7fname.unf", "bad\x85name.unf", "bad\u2028name.unf",
+                         "bad\u2029name.unf"):
+            with self.subTest(filename=filename):
+                status, stdout, stderr = self.run_backup(b"new backup", headers={"Filename": filename})
+                self.assertEqual((status, stdout), (1, ""))
+                self.assertIn("Filename", stderr)
+                self.assertEqual(len(stderr.splitlines()), 1)
+                self.assertNotIn("bad", stderr)
+                self.assert_backup(b"previous backup")
+
+    def test_fixed_filename_ignores_controller_filename(self):
+        for headers in ({}, {"Filename": ""}, {"Filename": "/"}, {"Filename": ".."},
+                        {"Filename": " "}, {"Filename": "bad\x00name.unf"},
+                        {"Filename": "bad\nname.unf"}, {"Filename": "/other/backup.unf"}):
+            with self.subTest(headers=headers):
+                self.output.write_bytes(b"previous backup")
+                self.assertEqual(self.run_backup(b"new backup", headers=headers), (0, f"{self.output}\n", ""))
+                self.assert_backup(b"new backup")
+
+    def test_valid_filenames_preserve_spaces_and_timestamp(self):
+        controller_filename = "/backups/controller backup.unf"
+        configured = self.dest_dir / "fixed backup.unf"
+        automatic = self.dest_dir / "2026.12.18-123456-controller backup.unf"
+        with patch("unfbackup.datetime") as clock:
+            clock.now.return_value = datetime(2026, 12, 18, 12, 34, 56)
+            for filename, path in ((configured.name, configured), ("", automatic)):
+                with self.subTest(filename=filename):
+                    os.environ["UNFBACKUP_DEST_FILENAME"] = filename
+                    result = self.run_backup(b"new backup", headers={"Filename": controller_filename})
+                    self.assertEqual(result, (0, f"{path}\n", ""))
+                    self.assertTrue(path.is_file())
+                    self.assertEqual(path.read_bytes(), b"new backup")
+        self.assertEqual(set(self.dest_dir.iterdir()), {self.output, configured, automatic})
+        self.assertEqual(self.output.read_bytes(), b"previous backup")
 
     def test_binary_download_without_content_length(self):
         body = b"\x01"

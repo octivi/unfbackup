@@ -98,11 +98,14 @@ Optional variables:
 ```
 
 Set `UNFBACKUP_DEST_FILENAME` to store the backup under a fixed file name inside
-`UNFBACKUP_DEST_DIR`. The value must be a file name, not a path. If it is not set, the script keeps
-the timestamped naming behavior.
+`UNFBACKUP_DEST_DIR`. The value must be a single filename component. With a fixed filename,
+the controller's `Filename` header is ignored. An unset or empty value selects timestamped
+naming and requires a usable basename from the controller's `Filename` header. The filename
+used must contain non-whitespace characters, exclude control characters and line breaks, and
+cannot be `.` or `..`.
 
 Backup files have owner-only permissions. A download must return HTTP 200 without a Content-Range
-header, include a Filename header, contain nonempty data, and have no HTML or JSON media type.
+header, contain nonempty data, and have no HTML or JSON media type.
 The client requests uncompressed data and also supports gzip-encoded responses, checking their
 integrity during decompression. Other content encodings are rejected. The client also checks the
 transfer length when Content-Length is available. With a fixed filename, an existing backup is
