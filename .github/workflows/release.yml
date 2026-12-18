@@ -34,6 +34,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Validate stable release tag
+        run: ./scripts/release --check-tag "${GITHUB_REF_NAME}"
+
       - name: Generate release notes from the changelog
         uses: octivi/release-notes-from-changelog@v1
         with:

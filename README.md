@@ -258,6 +258,9 @@ The script uses fixed UniFi OS controller paths:
 
 ## Releasing
 
+Release tags must use the stable `vX.Y.Z` format, with non-negative integers and no leading zeros
+(for example, `v1.3.0` or `v0.1.0`). Prerelease and build metadata suffixes are rejected.
+
 Start on `main` with the commits you want to release. Add a dated entry at the top of
 [CHANGELOG.md](CHANGELOG.md) using the version without the `v` prefix. For tag `v1.3.0`, use
 `## [1.3.0] - YYYY-MM-DD`, replace `YYYY-MM-DD` with the release date, and add this link reference
@@ -279,10 +282,11 @@ The script records any pending changelog changes in a single release commit,
 `origin` atomically. If the push fails, resolve the Git error and rerun the same command to retry
 with the local tag.
 
-The tag push starts the [Release workflow](.github/workflows/release.yml). It runs the
+The tag push starts the [Release workflow](.github/workflows/release.yml). It validates the tag
+using the same rules as the release script, including for tags pushed manually. It runs the
 [Tests workflow](.github/workflows/tests.yml) on the tagged commit and generates the release notes
-from the changelog. Both jobs must succeed before it publishes the Docker image. The push to `main`
-can trigger its own checks in parallel.
+from the changelog after tag validation. Both jobs must succeed before it publishes the Docker
+image and creates the release. The push to `main` can trigger its own checks in parallel.
 
 Verify that it publishes the tagged image to GHCR for `linux/amd64` and `linux/arm64` and then
 creates a [GitHub release](https://github.com/octivi/unfbackup/releases) with the changelog notes,

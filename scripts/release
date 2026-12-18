@@ -35,8 +35,11 @@ lock_path=''
 usage() {
   cat <<EOF
 Usage: ${__my_name} <tag>
+       ${__my_name} --check-tag <tag>
        ${__my_name} --help
 
+Only stable vX.Y.Z tags without leading zeros are supported.
+Use --check-tag to validate a tag without preparing a release.
 Run on main after preparing the release notes in CHANGELOG.md.
 Commit or set aside changes to other files before releasing.
 For example: ${__my_name} v1.4.0
@@ -48,14 +51,24 @@ fail() {
   exit "$1"
 }
 
+validate_tag() {
+  local LC_ALL=C
+  local tag_pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+  [[ $# -eq 1 && $1 =~ ${tag_pattern} ]] ||
+    fail 2 "Provide one stable vX.Y.Z release tag without leading zeros, for example v1.4.0."
+}
+
 main() {
-  # Accept release tags with optional prerelease and build suffixes.
-  local tag_pattern='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
   if [[ $# -eq 1 && ( $1 == -h || $1 == --help ) ]]; then
     usage
     return
   fi
-  [[ $# -eq 1 && $1 =~ ${tag_pattern} ]] || fail 2 "Provide one release tag, for example v1.4.0."
+  if [[ $# -gt 0 && $1 == --check-tag ]]; then
+    shift
+    validate_tag "$@"
+    return
+  fi
+  validate_tag "$@"
 
   local tag="$1"
   local tag_ref="refs/tags/${tag}"
