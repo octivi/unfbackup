@@ -69,8 +69,13 @@ Set `UNFBACKUP_DEST_FILENAME` to store the backup under a fixed file name inside
 `UNFBACKUP_DEST_DIR`. The value must be a file name, not a path. If it is not set, the script keeps
 the timestamped naming behavior.
 
-Backup files have owner-only permissions. An existing backup is replaced only after the new backup
-has been fully downloaded and saved.
+Backup files have owner-only permissions. A download must return HTTP 200 without a Content-Range
+header, include a Filename header, contain nonempty data, and have no HTML or JSON media type.
+The client requests uncompressed data and also supports gzip-encoded responses, checking their
+integrity during decompression. Other content encodings are rejected. The client also checks the
+transfer length when Content-Length is available. An existing backup is atomically replaced only
+after these checks and a successful write. Binary responses without a declared length are supported.
+These checks cannot establish the validity or restorability of the backup archive itself.
 
 Set `UNFBACKUP_ALLOW_INSECURE_TLS` to `1`, `true`, or `yes` to ignore TLS certificate verification
 errors. This is useful for HTTPS controllers with self-signed certificates, but it lowers connection

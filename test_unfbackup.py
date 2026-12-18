@@ -6,6 +6,7 @@
 # Maintained by Octivi's DevOps team (https://octivi.com/devops)
 
 import errno
+import gzip
 import os
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -48,14 +49,15 @@ class BackupTest(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
 
-    def run_backup(self, body, *, content_length=None, logout_status=200):
-        headers = {"Filename": "controller.unf"}
+    def run_backup(self, body, *, content_length=None, logout_status=200, download_status=200, headers=None):
+        if headers is None:
+            headers = {"Filename": "controller.unf"}
         if content_length is not None:
             headers["Content-Length"] = str(content_length)
         return self.run_requests(
             [
                 response(headers={"X-CSRF-Token": "token"}),
-                response(headers=headers, body=body),
+                response(status=download_status, headers=headers, body=body),
                 response(status=logout_status),
             ],
             ["login", "download", "logout"],
@@ -85,6 +87,7 @@ class BackupTest(unittest.TestCase):
         for step, call in zip(expected_steps, calls):
             if step == "download":
                 self.assertTrue(call.kwargs["stream"])
+                self.assertEqual(call.args[1].headers["Accept-Encoding"], "identity")
             if step == "logout":
                 self.assertEqual(call.args[1].headers["X-CSRF-Token"], "token")
         self.assertNotIn(os.environ["UNFBACKUP_PASSWORD"], stderr.getvalue())
@@ -108,6 +111,67 @@ class BackupTest(unittest.TestCase):
     def test_truncated_download_preserves_previous_backup(self):
         body = b"x" * (unfbackup.CHUNK_SIZE + 1)
         status, stdout, stderr = self.run_backup(body, content_length=len(body) + 1)
+        self.assertEqual((status, stdout), (1, ""))
+        self.assertIn("api/backup/download failed", stderr)
+        self.assert_backup(b"previous backup")
+
+    def test_invalid_download_headers_preserve_previous_backup(self):
+        for status_code, headers, message in (
+            (206, {"Content-Range": "bytes 0-3/500", "Content-Length": "4"}, "unexpected HTTP status 206"),
+            (200, {"Content-Range": "bytes 0-3/500"}, "Content-Range"),
+            (200, {"Content-Type": "Text/HTML; charset=UTF-8"}, "Content-Type"),
+            (200, {"Content-Type": "application/xhtml+xml"}, "Content-Type"),
+            (200, {"Content-Type": "application/json; charset=utf-8"}, "Content-Type"),
+            (200, {"Content-Type": "application/problem+json"}, "Content-Type"),
+            (200, {"Content-Encoding": "br"}, "unsupported download Content-Encoding"),
+        ):
+            with self.subTest(status=status_code, headers=headers):
+                status, stdout, stderr = self.run_backup(
+                    b"data", download_status=status_code, headers={"Filename": "controller.unf", **headers},
+                )
+                self.assertEqual((status, stdout), (1, ""))
+                self.assertIn(message, stderr)
+                self.assert_backup(b"previous backup")
+
+    def test_missing_filename_preserves_previous_backup(self):
+        status, stdout, stderr = self.run_backup(b"new backup", headers={})
+        self.assertEqual((status, stdout), (1, ""))
+        self.assertIn("did not include Filename", stderr)
+        self.assert_backup(b"previous backup")
+
+    def test_binary_download_without_content_length(self):
+        body = b"\x01"
+        self.assertEqual(self.run_backup(body, headers={
+            "Filename": "controller.unf", "Content-Type": "application/octet-stream",
+        }), (0, f"{self.output}\n", ""))
+        self.assert_backup(body)
+
+    def test_gzip_download(self):
+        body = b"new backup" * unfbackup.CHUNK_SIZE
+        encoded = gzip.compress(body)
+        for content_length in (len(encoded), None):
+            with self.subTest(content_length=content_length):
+                self.assertEqual(self.run_backup(encoded, content_length=content_length, headers={
+                    "Filename": "controller.unf", "Content-Encoding": "gzip",
+                }), (0, f"{self.output}\n", ""))
+                self.assert_backup(body)
+
+    def test_invalid_gzip_preserves_previous_backup(self):
+        encoded = gzip.compress(b"new backup" * unfbackup.CHUNK_SIZE)
+        for body in (encoded[:-4], encoded[:-8] + bytes([encoded[-8] ^ 1]) + encoded[-7:]):
+            with self.subTest(length=len(body)):
+                status, stdout, stderr = self.run_backup(body, content_length=len(body), headers={
+                    "Filename": "controller.unf", "Content-Encoding": "gzip",
+                })
+                self.assertEqual((status, stdout), (1, ""))
+                self.assertIn("invalid gzip download response", stderr)
+                self.assert_backup(b"previous backup")
+
+    def test_gzip_with_truncated_transfer_preserves_previous_backup(self):
+        encoded = gzip.compress(b"new backup" * unfbackup.CHUNK_SIZE)
+        status, stdout, stderr = self.run_backup(encoded, content_length=len(encoded) + 1, headers={
+            "Filename": "controller.unf", "Content-Encoding": "gzip",
+        })
         self.assertEqual((status, stdout), (1, ""))
         self.assertIn("api/backup/download failed", stderr)
         self.assert_backup(b"previous backup")

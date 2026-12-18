@@ -6,16 +6,18 @@
 # Part of the unfbackup UniFi OS controller backup project (https://github.com/octivi/unfbackup)
 # Maintained by Octivi's DevOps team (https://octivi.com/devops)
 
+import gzip
 import os
 import sys
-from contextlib import contextmanager
+import zlib
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.parse import urljoin, urlparse
 
 import requests
-from urllib3.exceptions import InsecureRequestWarning
+from urllib3.exceptions import HTTPError, InsecureRequestWarning
 
 
 TIMEOUT = 60
@@ -57,25 +59,37 @@ def request(session, method, url, **kwargs):
             if not 200 <= response.status_code < 300:
                 raise BackupError(f"{method} {url} failed: unexpected HTTP status {response.status_code}")
             yield response
-    except requests.RequestException as error:
+    except (requests.RequestException, HTTPError) as error:
         raise BackupError(f"{method} {url} failed: {error}") from error
 
 
 def save_backup(response, output_path):
+    encoding = response.headers.get("Content-Encoding", "identity").strip().lower()
+    if encoding not in {"identity", "gzip", "x-gzip"}:
+        raise BackupError(f"unsupported download Content-Encoding: {encoding}")
+
+    # Read the encoded bytes so urllib3 checks the wire length. GzipFile also
+    # verifies the gzip trailer, including the checksum and uncompressed size.
+    response.raw.enforce_content_length = True
+    response.raw.decode_content = False
+    source = gzip.GzipFile(fileobj=response.raw) if encoding != "identity" else nullcontext(response.raw)
     temporary_path = None
     try:
         with NamedTemporaryFile(
             dir=output_path.parent, prefix=".unfbackup-", delete=False
         ) as temporary_file:
             temporary_path = Path(temporary_file.name)
-            for chunk in response.iter_content(chunk_size=CHUNK_SIZE):
-                temporary_file.write(chunk)
+            with source as stream:
+                for chunk in iter(lambda: stream.read(CHUNK_SIZE), b""):
+                    temporary_file.write(chunk)
             if temporary_file.tell() == 0:
                 raise BackupError("download response did not include backup data")
             temporary_file.flush()
             os.fsync(temporary_file.fileno())
         temporary_path.replace(output_path)
         temporary_path = None
+    except (EOFError, gzip.BadGzipFile, zlib.error) as error:
+        raise BackupError(f"invalid gzip download response: {error}") from error
     finally:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
@@ -83,7 +97,17 @@ def save_backup(response, output_path):
 
 def download_backup(session, controller, dest_dir, configured_filename):
     url = urljoin(controller, "api/backup/download")
-    with request(session, "GET", url, stream=True) as response:
+    with request(session, "GET", url, stream=True, headers={"Accept-Encoding": "identity"}) as response:
+        if response.status_code != 200:
+            raise BackupError(f"download response returned unexpected HTTP status {response.status_code}")
+        if "Content-Range" in response.headers:
+            raise BackupError("download response included Content-Range")
+        media_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        if media_type in {
+            "text/html", "application/xhtml+xml", "application/json", "text/json",
+        } or media_type.endswith("+json"):
+            raise BackupError(f"download response included unexpected Content-Type: {media_type}")
+
         filename = response.headers.get("Filename")
         if not filename:
             raise BackupError("download response did not include Filename")
@@ -92,8 +116,6 @@ def download_backup(session, controller, dest_dir, configured_filename):
         output_filename = configured_filename or f"{datetime.now():%Y.%m.%d-%H%M%S}-{filename}"
         output_path = dest_dir / output_filename
 
-        # urllib3 1.x leaves this check off by default for streamed responses.
-        response.raw.enforce_content_length = True
         save_backup(response, output_path)
         return output_path
 
