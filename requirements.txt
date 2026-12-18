@@ -7,4 +7,10 @@
 #
 # https://pip.pypa.io/en/stable/reference/requirements-file-format/
 
-requests>=2.32,<3
+requests==2.34.2
+urllib3==2.8.1
+
+# Transitive dependencies of requests.
+certifi==2026.11.20
+charset-normalizer==3.5.3
+idna==3.22

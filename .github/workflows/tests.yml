@@ -41,8 +41,11 @@ jobs:
             run: ./tests/test_yaml
 
   tests:
-    name: Run Python tests
+    name: Run Python tests (${{ matrix.python }})
     runs-on: ubuntu-slim
+    strategy:
+      matrix:
+        python: [python@3.11, python]
     steps:
       - name: Check out repository code
         uses: actions/checkout@v7
@@ -50,11 +53,17 @@ jobs:
       - name: Install Python using mise
         uses: jdx/mise-action@v5
         with:
-          install_args: python
+          install_args: ${{ matrix.python }}
+
+      - name: Check pinned Python version
+        run: |
+          version=$(sed -n 's/^python = "\(.*\)"$/\1/p' mise.toml)
+          test -n "$version"
+          grep -Fq "FROM python:${version}-slim@sha256:" Dockerfile
 
       - name: Install Python dependencies
         run: |
-          python -m venv .venv
+          mise exec ${{ matrix.python }} -- python -m venv .venv
           .venv/bin/python -m pip install -r requirements.txt
 
       - name: Run unit tests

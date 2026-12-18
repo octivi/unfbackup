@@ -1,0 +1,68 @@
+---
+# SPDX-FileCopyrightText: 2026  IMAGIN sp. z o.o.
+# SPDX-FileContributor: Marcin Engelmann <mengelmann@octivi.com>
+# SPDX-License-Identifier: MIT
+#
+# Part of the unfbackup UniFi OS controller backup project (https://github.com/octivi/unfbackup)
+# Maintained by Octivi's DevOps team (https://octivi.com/devops)
+#
+# https://docs.github.com/en/actions/concepts/workflows-and-actions/workflows
+
+# Be sure to enable "Allow GitHub Actions to create and approve pull requests" in
+# the repository settings under "Actions" -> "General".
+
+name: Upgrade mise tools & create a PR
+
+'on':
+  schedule:
+    - cron: 0 6 * * 1 # Monday, 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: mise-upgrade
+  cancel-in-progress: false
+
+jobs:
+  mise-upgrade:
+    name: Upgrade mise tools
+    runs-on: ubuntu-slim
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v7
+
+      - name: Install tools using mise
+        uses: jdx/mise-action@v5
+
+      - name: Upgrade mise tools
+        run: mise upgrade --bump --no-global
+
+      - name: Synchronize Python base image
+        run: |
+          version=$(sed -n 's/^python = "\(.*\)"$/\1/p' mise.toml)
+          test -n "$version"
+          if ! grep -Fq "FROM python:${version}-slim@sha256:" Dockerfile; then
+            digest=$(curl -fsSL --retry 3 "https://hub.docker.com/v2/repositories/library/python/tags/${version}-slim" | jq -er '.digest | select(test("^sha256:[a-f0-9]{64}$"))')
+            sed -i "s|^FROM python:.*$|FROM python:${version}-slim@${digest}|" Dockerfile
+          fi
+        shell: bash
+
+      - name: Create Pull Request
+        uses: peter-evans/create-pull-request@v8
+        with:
+          branch: mise-upgrade
+          delete-branch: true
+          commit-message: 'chore: upgrade mise tools'
+          title: Upgrade mise tools
+          body: |
+            Automated upgrade of mise tools and the Python base image.
+          add-paths: |
+            mise.toml
+            Dockerfile
+          labels: |
+            automation
+            maintenance

@@ -22,3 +22,15 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # mise-upgrade updates the Python version in both mise.toml and Dockerfile.
+      # Dependabot can still refresh the digest of the pinned tag.
+      - dependency-name: python
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch

@@ -21,6 +21,10 @@ The script has been tested on CloudKey Gen 2 with:
 
 ## Quick Start
 
+The Python script supports Python 3.11 and newer stable Python 3 releases through the version
+pinned in `mise.toml`. CI tests the oldest supported minor version and the pinned version used
+by the Docker image.
+
 The configured UniFi OS user must have the `Super Admin` role. Accounts with lower privileges cannot
 create and download the controller backup.
 
@@ -358,6 +362,14 @@ The script uses fixed UniFi OS controller paths:
 - logout: `POST /api/auth/logout`
 - login body: `{"username":"...","password":"..."}`
 - logout CSRF: `X-CSRF-Token` returned by login and sent to the logout request
+
+## Dependency updates
+
+Runtime packages (including transitive dependencies) are pinned in `requirements.txt`.
+Dependabot checks those packages, GitHub Actions and the Docker base image digest weekly.
+The `mise-upgrade` workflow checks development tools weekly and opens a pull request with
+updated pins in `mise.toml`. When Python changes, it also updates the version and digest in
+`Dockerfile` in the same pull request. CI checks that both Python pins match.
 
 ## Releasing
 
