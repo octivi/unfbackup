@@ -277,21 +277,22 @@ publish.
 ./scripts/release v1.3.0
 ```
 
-The script records any pending changelog changes in a single release commit,
-`chore: release v1.3.0`. It creates an annotated tag on that commit and pushes `main` and the tag to
-`origin` atomically. If the push fails, resolve the Git error and rerun the same command to retry
-with the local tag.
+The script first checks that the changelog starts with a unique, dated release entry matching the
+requested tag and containing release notes. It records any pending changelog changes in a single
+release commit, `chore: release v1.3.0`. It creates an annotated tag on that commit and pushes
+`main` and the tag to `origin` atomically. If the push fails, resolve the Git error and rerun the
+same command to retry with the local tag.
 
-The tag push starts the [Release workflow](.github/workflows/release.yml). It validates the tag
-using the same rules as the release script, including for tags pushed manually. It runs the
-[Tests workflow](.github/workflows/tests.yml) on the tagged commit and generates the release notes
-from the changelog after tag validation. Both jobs must succeed before it publishes the Docker
-image and creates the release. The push to `main` can trigger its own checks in parallel.
+The tag push starts the [Release workflow](.github/workflows/release.yml). It runs the
+[Tests workflow](.github/workflows/tests.yml) on the tagged commit and checks the tag and changelog
+using the same rules as the release script, including for tags pushed manually. These checks must
+succeed before it publishes the Docker image. The push to `main` can trigger its own checks in
+parallel.
 
 Verify that it publishes the tagged image to GHCR for `linux/amd64` and `linux/arm64` and then
-creates a [GitHub release](https://github.com/octivi/unfbackup/releases) with the changelog notes,
-`unfbackup.py`, the `unfbackup-<tag>.tar.gz` archive, and a `.sha256` checksum file for each of the
-two artifacts.
+generates the release notes from the changelog and creates a
+[GitHub release](https://github.com/octivi/unfbackup/releases) with those notes, `unfbackup.py`, the
+`unfbackup-<tag>.tar.gz` archive, and a `.sha256` checksum file for each of the two artifacts.
 
 ## License
 

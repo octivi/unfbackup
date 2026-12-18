@@ -36,10 +36,12 @@ usage() {
   cat <<EOF
 Usage: ${__my_name} <tag>
        ${__my_name} --check-tag <tag>
+       ${__my_name} --check-changelog <tag>
        ${__my_name} --help
 
 Only stable vX.Y.Z tags without leading zeros are supported.
 Use --check-tag to validate a tag without preparing a release.
+Use --check-changelog to validate both the tag and release notes.
 Run on main after preparing the release notes in CHANGELOG.md.
 Commit or set aside changes to other files before releasing.
 For example: ${__my_name} v1.4.0
@@ -58,6 +60,41 @@ validate_tag() {
     fail 2 "Provide one stable vX.Y.Z release tag without leading zeros, for example v1.4.0."
 }
 
+validate_changelog() {
+  local version="${1#v}"
+  local release_date
+  [[ -f CHANGELOG.md && ! -L CHANGELOG.md ]] || fail 1 "CHANGELOG.md must be a regular file."
+
+  # Require the documented heading and count duplicate versions, including
+  # the unbracketed and v-prefixed forms accepted by the release notes action.
+  release_date=$(awk -v version="${version}" '
+    BEGIN { prefix = "## [" version "] - " }
+    /^## / {
+      sections++
+      heading = $2
+      sub(/^\[/, "", heading)
+      sub(/\]$/, "", heading)
+      sub(/^v/, "", heading)
+      if (heading == version) matches++
+      if (sections == 1 && index($0, prefix) == 1)
+        date = substr($0, length(prefix) + 1)
+      next
+    }
+    # Category headings and link reference definitions are not release notes.
+    sections == 1 && /[^[:space:]]/ && !/^[[:space:]]*(#|\[[^]]+\]:)/ {
+      body = 1
+    }
+    END {
+      if (matches != 1 || !body || date == "") exit 1
+      print date
+    }
+  ' CHANGELOG.md) || fail 1 "CHANGELOG.md must start with one non-empty '## [${version}] - YYYY-MM-DD' release entry."
+  if [[ ! "${release_date}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] ||
+    ! date -d "${release_date}" +%F > /dev/null 2>&1; then
+    fail 1 "Invalid release date for ${version} in CHANGELOG.md. Use YYYY-MM-DD."
+  fi
+}
+
 main() {
   if [[ $# -eq 1 && ( $1 == -h || $1 == --help ) ]]; then
     usage
@@ -66,6 +103,13 @@ main() {
   if [[ $# -gt 0 && $1 == --check-tag ]]; then
     shift
     validate_tag "$@"
+    return
+  fi
+  if [[ $# -gt 0 && $1 == --check-changelog ]]; then
+    shift
+    validate_tag "$@"
+    cd -- "${__my_dir}/.."
+    validate_changelog "$1"
     return
   fi
   validate_tag "$@"
@@ -92,10 +136,11 @@ main() {
   trap 'exit 130' INT
   trap 'exit 143' TERM
 
+  validate_changelog "${tag}"
+
   # The caller can leave release notes pending in CHANGELOG.md.
   changes=$(git status --porcelain --untracked-files=all -- . ':(exclude)CHANGELOG.md')
   [[ -z "${changes}" ]] || fail 1 "Commit or set aside changes outside CHANGELOG.md before releasing."
-  [[ -f CHANGELOG.md && ! -L CHANGELOG.md ]] || fail 1 "CHANGELOG.md must be a regular file."
   changelog_changes=$(git status --porcelain -- CHANGELOG.md)
 
   commit=$(git rev-parse "${branch_ref}")

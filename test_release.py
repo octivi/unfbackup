@@ -11,6 +11,8 @@ from tempfile import TemporaryDirectory
 
 
 class ReleaseTagTests(unittest.TestCase):
+    release_entry = "## [1.2.3] - 2026-12-18\n\n- Fix a bug.\n"
+    previous_entry = "## [1.2.2] - 2026-12-17\n\n- Previous release.\n"
     invalid_tags = (
         "v01.02.03", "v01.2.3", "v1.02.3", "v1.2.03",
         "v1.2.3-rc.1", "v1.2.3-rc.1+build.2", "v1.2.3+build.2",
@@ -36,7 +38,8 @@ class ReleaseTagTests(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "-m", "Initial commit")
         self.git("push", "origin", "main")
-        (self.repo / "CHANGELOG.md").write_text("# Changelog\n\n## [1.2.3] - 2026-12-18\n\n- Fix a bug.\n")
+        self.changelog = self.repo / "CHANGELOG.md"
+        self.changelog.write_text("# Changelog\n\n" + self.release_entry + "\n" + self.previous_entry)
 
     def git(self, *args):
         return subprocess.check_output(
@@ -55,6 +58,16 @@ class ReleaseTagTests(unittest.TestCase):
             self.git("status", "--porcelain"), self.git("ls-remote", "origin"),
         )
 
+    def release_and_check_publication(self):
+        result = self.release("v1.2.3")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        commit = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.git("rev-parse", "v1.2.3^{commit}"), commit)
+        self.assertEqual(self.git("cat-file", "-t", "v1.2.3"), "tag")
+        self.assertEqual(self.git("--git-dir", str(self.origin), "rev-parse", "main"), commit)
+        self.assertEqual(self.git("--git-dir", str(self.origin), "rev-parse", "v1.2.3^{commit}"), commit)
+        self.assertEqual(self.git("show", "v1.2.3:CHANGELOG.md"), self.changelog.read_text().strip())
+
     def test_invalid_tags_leave_repositories_unchanged(self):
         before = self.repository_state()
         for tag in self.invalid_tags:
@@ -64,7 +77,7 @@ class ReleaseTagTests(unittest.TestCase):
                 self.assertIn("stable vX.Y.Z", result.stderr)
                 self.assertEqual(self.repository_state(), before)
 
-    def test_check_tag_used_by_release_workflow(self):
+    def test_check_tag(self):
         before = self.repository_state()
         for tag in ("v0.0.0", "v1.2.3", "v10.20.30"):
             with self.subTest(tag=tag):
@@ -72,15 +85,78 @@ class ReleaseTagTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
         for tag in self.invalid_tags:
             with self.subTest(tag=tag):
-                result = self.release("--check-tag", tag)
-                self.assertEqual(result.returncode, 2, result.stderr)
+                for option in ("--check-tag", "--check-changelog"):
+                    result = self.release(option, tag)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(self.repository_state(), before)
+
+    def test_invalid_changelogs_leave_repositories_unchanged(self):
+        cases = {
+            "missing file": None,
+            "missing entry": self.previous_entry,
+            "wrong first entry": self.previous_entry + "\n" + self.release_entry,
+            "duplicate entry": self.release_entry + "\n" + self.release_entry,
+            "duplicate alternate heading": (
+                self.release_entry + "\n" + self.release_entry.replace("[1.2.3]", "v1.2.3")
+            ),
+            "missing date": "## [1.2.3]\n\n- Fix a bug.\n",
+            "malformed date": self.release_entry.replace("2026-12-18", "2026-2-3"),
+            "invalid calendar date": self.release_entry.replace("2026-12-18", "2026-02-30"),
+            "empty notes": "## [1.2.3] - 2026-12-18\n\n  \n\n" + self.previous_entry,
+            "only heading and link reference": (
+                "## [1.2.3] - 2026-12-18\n\n### Fixed\n\n"
+                "[1.2.3]: https://example.invalid/v1.2.3\n"
+            ),
+        }
+        # A pending staged entry must survive a failed release as well.
+        self.git("add", "CHANGELOG.md")
+        for case, entry in cases.items():
+            with self.subTest(case=case):
+                if entry is None:
+                    self.changelog.unlink()
+                else:
+                    self.changelog.write_text("# Changelog\n\n" + entry)
+                before = self.repository_state()
+                for args in (("v1.2.3",), ("--check-changelog", "v1.2.3")):
+                    result = self.release(*args)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("CHANGELOG.md", result.stderr)
+                    self.assertEqual(self.repository_state(), before)
+
+    def test_check_changelog_on_tagged_commit(self):
+        self.git("add", "CHANGELOG.md")
+        self.git("commit", "-m", "Prepare release notes")
+        self.git("tag", "v1.2.3")
+        self.git("checkout", "--detach", "v1.2.3")
+        before = self.repository_state()
+        result = self.release("--check-changelog", "v1.2.3")
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.repository_state(), before)
 
     def test_stable_tag_is_published(self):
+        self.release_and_check_publication()
+
+    def test_staged_changelog_can_be_released(self):
+        self.git("add", "CHANGELOG.md")
+        self.release_and_check_publication()
+
+    def test_previously_committed_changelog_can_be_released(self):
+        self.git("add", "CHANGELOG.md")
+        self.git("commit", "-m", "Prepare release notes")
+        self.release_and_check_publication()
+
+    def test_retry_after_rejected_push(self):
+        remote_before = self.git("ls-remote", "origin")
+        hook = self.origin / "hooks/pre-receive"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
         result = self.release("v1.2.3")
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Push failed", result.stderr)
+        self.assertEqual(self.git("ls-remote", "origin"), remote_before)
         commit = self.git("rev-parse", "HEAD")
-        self.assertEqual(self.git("rev-parse", "v1.2.3^{commit}"), commit)
-        self.assertEqual(self.git("cat-file", "-t", "v1.2.3"), "tag")
-        self.assertEqual(self.git("--git-dir", str(self.origin), "rev-parse", "main"), commit)
-        self.assertEqual(self.git("--git-dir", str(self.origin), "rev-parse", "v1.2.3^{commit}"), commit)
+        tag = self.git("rev-parse", "v1.2.3")
+        hook.unlink()
+        self.release_and_check_publication()
+        self.assertEqual(self.git("rev-parse", "HEAD"), commit)
+        self.assertEqual(self.git("rev-parse", "v1.2.3"), tag)
