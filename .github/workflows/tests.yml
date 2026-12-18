@@ -27,16 +27,18 @@ jobs:
 
       - name: Install tools using mise
         uses: jdx/mise-action@v5
+        with:
+          install_args: hadolint shellcheck yamllint
 
       - parallel:
           - name: Validate Dockerfile (Hadolint)
             run: ./tests/test_dockerfile
 
-          - name: Validate YAML files (Yamllint)
-            run: ./tests/test_yaml
-
           - name: Validate Shell scripts (Shellcheck)
             run: ./tests/test_shell
+
+          - name: Validate YAML files (Yamllint)
+            run: ./tests/test_yaml
 
   tests:
     name: Run Python tests
