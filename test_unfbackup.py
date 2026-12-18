@@ -9,16 +9,19 @@ import errno
 import gzip
 import os
 import signal
+import ssl
+import subprocess
 import stat
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Barrier
+from threading import Barrier, Thread
 from unittest.mock import patch
 
 import requests
@@ -202,6 +205,76 @@ class BackupTest(unittest.TestCase):
                 self.assertIn("api/auth/login failed", stderr)
                 self.assertIn(str(error), stderr)
                 self.assert_backup(b"previous backup")
+
+    def test_conflicting_tls_settings_stop_before_login(self):
+        os.environ["UNFBACKUP_ALLOW_INSECURE_TLS"] = "yes"
+        for variable in ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"):
+            with self.subTest(variable=variable), patch.dict(os.environ, {variable: "/custom-ca.pem"}):
+                status, stdout, stderr = self.run_requests([], [])
+                self.assertEqual((status, stdout), (1, ""))
+                self.assertIn("UNFBACKUP_ALLOW_INSECURE_TLS conflicts", stderr)
+                self.assert_backup(b"previous backup")
+
+    def test_tls_verification_with_local_certificate(self):
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                self.send_response(200)
+                self.send_header("X-CSRF-Token", "token")
+                self.end_headers()
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Filename", "controller.unf")
+                self.end_headers()
+                self.wfile.write(b"new backup")
+
+            def log_message(self, format, *args):
+                pass
+
+        with TemporaryDirectory() as certificates:
+            ca = Path(certificates) / "ca.pem"
+            key = Path(certificates) / "key.pem"
+            subprocess.run([
+                "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
+                "-keyout", str(key), "-out", str(ca),
+            ], check=True, capture_output=True)
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(ca, key)
+            with HTTPServer(("127.0.0.1", 0), Handler) as server:
+                server.socket = context.wrap_socket(server.socket, server_side=True)
+                os.environ["UNFBACKUP_CONTROLLER_URL"] = f"https://127.0.0.1:{server.server_port}"
+                thread = Thread(target=server.serve_forever)
+                thread.start()
+                try:
+                    for settings, expected_error in (
+                        ({}, "certificate verify failed"),
+                        ({"REQUESTS_CA_BUNDLE": str(ca)}, None),
+                        ({"CURL_CA_BUNDLE": str(ca)}, None),
+                        ({"REQUESTS_CA_BUNDLE": str(ca.with_name("missing.pem"))}, "CA certificate bundle"),
+                        ({"UNFBACKUP_ALLOW_INSECURE_TLS": "1"}, None),
+                    ):
+                        with self.subTest(settings=settings), patch.dict(os.environ, settings):
+                            self.output.write_bytes(b"previous backup")
+                            stdout, stderr = StringIO(), StringIO()
+                            with redirect_stdout(stdout), redirect_stderr(stderr):
+                                status = unfbackup.main()
+                            if expected_error is not None:
+                                self.assertEqual((status, stdout.getvalue()), (1, ""))
+                                self.assertIn(expected_error, stderr.getvalue())
+                                self.assertNotIn("Traceback", stderr.getvalue())
+                                self.assert_backup(b"previous backup")
+                            else:
+                                self.assertEqual((status, stdout.getvalue()), (0, f"{self.output}\n"))
+                                self.assert_backup(b"new backup")
+                                expected_warning = ""
+                                if "UNFBACKUP_ALLOW_INSECURE_TLS" in settings:
+                                    expected_warning = "unfbackup: warning: TLS certificate verification is disabled\n"
+                                self.assertEqual(stderr.getvalue(), expected_warning)
+                finally:
+                    server.shutdown()
+                    thread.join()
 
     def test_download_read_timeout_preserves_previous_backup(self):
         error = requests.exceptions.ReadTimeout("read timed out")

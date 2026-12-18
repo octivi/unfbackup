@@ -82,7 +82,8 @@ Optional variables:
 
 ```sh
 # UNFBACKUP_DEST_FILENAME='unifi-backup.unf'
-UNFBACKUP_ALLOW_INSECURE_TLS='1'
+# REQUESTS_CA_BUNDLE='/path/to/controller-ca.pem'
+# UNFBACKUP_ALLOW_INSECURE_TLS='1'
 ```
 
 Set `UNFBACKUP_DEST_FILENAME` to store the backup under a fixed file name inside
@@ -107,9 +108,16 @@ The combined budget is 10 minutes, with cleanup on timeout. An interrupted downl
 any existing backup and removes its temporary file. The elapsed-time limits use Unix signals
 and require running the Python script on a Unix-like system.
 
-Set `UNFBACKUP_ALLOW_INSECURE_TLS` to `1`, `true`, or `yes` to ignore TLS certificate verification
-errors. This is useful for HTTPS controllers with self-signed certificates, but it lowers connection
-security and should only be used when you trust the controller and network path.
+TLS certificate verification is enabled by default. For a controller using a private CA or a
+self-signed certificate, set `REQUESTS_CA_BUNDLE` to the path of a readable PEM file containing the
+trusted CA certificate(s) or the trusted self-signed certificate. Requests uses this bundle for
+certificate verification, including hostname checks. `CURL_CA_BUNDLE` is also supported by Requests
+as a fallback when `REQUESTS_CA_BUNDLE` is unset or empty. The path must be accessible to the
+user running the backup, including when configured in the systemd environment file.
+
+Set `UNFBACKUP_ALLOW_INSECURE_TLS` to `1`, `true`, or `yes` to disable TLS certificate verification.
+This lowers connection security and emits a warning on stderr once per run. Combining this option
+with a nonempty `REQUESTS_CA_BUNDLE` or `CURL_CA_BUNDLE` causes a configuration error.
 
 You can load variables from `.env` for a single local run:
 
@@ -160,6 +168,9 @@ sudo install -d -o 10001 -g 10001 -m 0700 backup-service
 
 Omit `--user` from the preceding `docker run` command and mount `"$PWD/backup-service:/backup"`.
 The host directory must be writable by the UID/GID used to run the container.
+For a custom CA, add `-v "$PWD/controller-ca.pem:/etc/unfbackup-ca.pem:ro"` and
+`-e REQUESTS_CA_BUNDLE=/etc/unfbackup-ca.pem` to the `docker run` command. The CA file must be
+readable by the container user.
 
 ## Docker Compose
 
@@ -198,6 +209,20 @@ Run on a fixed interval as a Compose service:
 ```sh
 docker compose up -d scheduler
 docker compose logs -f scheduler
+```
+
+To use a custom CA in Compose, place the PEM file at `./controller-ca.pem` and create
+`compose.override.yml` alongside `compose.yml` with the following content. Compose loads this
+override automatically for both services. The CA file must be readable by the container user.
+
+```yaml
+services:
+  unfbackup: &custom-ca
+    environment:
+      REQUESTS_CA_BUNDLE: /etc/unfbackup-ca.pem
+    volumes:
+      - ./controller-ca.pem:/etc/unfbackup-ca.pem:ro
+  scheduler: *custom-ca
 ```
 
 The scheduler service runs the same one-shot backup command in a small loop. `UNFBACKUP_INTERVAL`
@@ -258,6 +283,7 @@ UNFBACKUP_PASSWORD=secret
 UNFBACKUP_CONTROLLER_URL=https://controller.example.com
 UNFBACKUP_DEST_DIR=/var/backups/unfbackup
 # UNFBACKUP_DEST_FILENAME=unifi-backup.unf
+# REQUESTS_CA_BUNDLE=/path/to/controller-ca.pem
 # UNFBACKUP_ALLOW_INSECURE_TLS=1
 ```
 

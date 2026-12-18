@@ -11,6 +11,7 @@ import os
 import re
 import signal
 import sys
+import warnings
 import zlib
 from contextlib import contextmanager, nullcontext
 from datetime import datetime
@@ -189,10 +190,13 @@ def run_backup():
     if not dest_dir.is_dir():
         raise BackupError(f"UNFBACKUP_DEST_DIR is not an existing directory: {dest_dir}")
 
-    if not verify_tls:
-        requests.packages.urllib3.disable_warnings(category=InsecureRequestWarning)
+    if not verify_tls and (os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get("CURL_CA_BUNDLE")):
+        raise BackupError("UNFBACKUP_ALLOW_INSECURE_TLS conflicts with REQUESTS_CA_BUNDLE or CURL_CA_BUNDLE")
 
-    with requests.Session() as session:
+    with requests.Session() as session, warnings.catch_warnings():
+        if not verify_tls:
+            print("unfbackup: warning: TLS certificate verification is disabled", file=sys.stderr)
+            warnings.simplefilter("ignore", InsecureRequestWarning)
         session.verify = verify_tls
         csrf_token = None
         output_path = None
