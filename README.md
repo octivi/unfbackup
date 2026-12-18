@@ -404,12 +404,13 @@ commit and tag, including when both have already been pushed.
 
 The tag push starts the [Release workflow](.github/workflows/release.yml). It runs the
 [Tests workflow](.github/workflows/tests.yml) on the tagged commit and checks the tag and changelog
-using the same rules as the release script, including for tags pushed manually. These checks must
-succeed before it publishes the Docker image. The push to `main` can trigger its own checks in
-parallel.
+using the same rules as the release script, including for tags pushed manually. It also generates
+and formats the release notes from the changelog. Both the tests and preparation of non-empty
+release notes must succeed before it publishes the Docker image. The push to `main` can trigger
+its own checks in parallel.
 
 Verify that it publishes the tagged image to GHCR for `linux/amd64` and `linux/arm64` and then
-generates the release notes from the changelog and creates a
+uses the prepared release notes to create a
 [GitHub release](https://github.com/octivi/unfbackup/releases) with those notes, `unfbackup.py`, the
 `unfbackup-<tag>.tar.gz` archive, and a `.sha256` checksum file for each of the two artifacts.
 

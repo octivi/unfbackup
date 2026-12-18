@@ -22,16 +22,15 @@ jobs:
     permissions:
       contents: read
 
-  docker:
-    name: Publish Docker image to GHCR
+  release_notes:
+    name: Prepare release notes
     if: ${{ !github.event.deleted }}
-    needs: tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     permissions:
       contents: read
-      packages: write
     outputs:
-      image: ${{ steps.metadata.outputs.tags }}
+      tags: ${{ steps.metadata.outputs.tags }}
+      labels: ${{ steps.metadata.outputs.labels }}
 
     steps:
       - uses: actions/checkout@v7
@@ -48,6 +47,81 @@ jobs:
           images: ghcr.io/${{ github.repository }}
           flavor: latest=false
           tags: type=ref,event=tag
+
+      - name: Generate release notes
+        uses: octivi/release-notes-from-changelog@v1
+        with:
+          tag: ${{ github.ref_name }}
+          changelog: CHANGELOG.md
+          release_notes: release-notes.md
+
+      - name: Validate generated release notes
+        run: |
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            echo "Release notes are missing or empty." >&2
+            exit 1
+          fi
+
+      - name: Append installation instructions to release notes
+        run: |
+          cat <<'EOF' >> release-notes.md
+
+          ## Install
+
+          Download and verify the release archive, then extract it.
+
+          ```bash
+          curl -fsSLO "https://github.com/${{ github.event.repository.owner.login }}/${{ github.event.repository.name }}/releases/download/${{ github.ref_name }}/unfbackup-${{ github.ref_name }}.tar.gz" \
+            && curl -fsSLO "https://github.com/${{ github.event.repository.owner.login }}/${{ github.event.repository.name }}/releases/download/${{ github.ref_name }}/unfbackup-${{ github.ref_name }}.tar.gz.sha256" \
+            && sha256sum -c "unfbackup-${{ github.ref_name }}.tar.gz.sha256" \
+            && tar -xzf "unfbackup-${{ github.ref_name }}.tar.gz"
+          ```
+
+          The packaged README has setup instructions for each environment.
+
+          - [systemd](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.md#systemd)
+          - [Docker](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.md#docker)
+          - [Docker Compose](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.md#docker-compose)
+
+          ## Docker image
+
+          ```bash
+          docker pull ${{ steps.metadata.outputs.tags }}
+          ```
+          EOF
+
+      - name: Install Prettier using mise
+        uses: jdx/mise-action@v5
+        with:
+          install_args: prettier
+
+      - name: Format release notes with Prettier
+        run: |
+          prettier --no-config --no-editorconfig \
+            --prose-wrap never --embedded-language-formatting off \
+            --write release-notes.md
+          test -s release-notes.md
+
+      - name: Upload release notes
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+          overwrite: true
+
+  docker:
+    name: Publish Docker image to GHCR
+    needs: [tests, release_notes]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v4
@@ -70,8 +144,8 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ steps.metadata.outputs.tags }}
-          labels: ${{ steps.metadata.outputs.labels }}
+          tags: ${{ needs.release_notes.outputs.tags }}
+          labels: ${{ needs.release_notes.outputs.labels }}
 
   release:
     name: Create GitHub Release
@@ -85,6 +159,11 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - name: Download release notes
+        uses: actions/download-artifact@v8
+        with:
+          name: release-notes
 
       - name: Prepare release artifacts
         run: |
@@ -114,59 +193,11 @@ jobs:
           sha256sum unfbackup.py > unfbackup.py.sha256
           sha256sum "unfbackup-${GITHUB_REF_NAME}.tar.gz" > "unfbackup-${GITHUB_REF_NAME}.tar.gz.sha256"
 
-      - name: Generate release notes
-        id: release_notes
-        uses: octivi/release-notes-from-changelog@v1
-        with:
-          tag: ${{ github.ref_name }}
-          changelog: CHANGELOG.md
-          release_notes: release-notes.md
-
-      - name: Append installation instructions to release notes
-        run: |
-          cat <<'EOF' >> "${{ steps.release_notes.outputs.release_notes }}"
-
-          ## Install
-
-          Download and verify the release archive, then extract it.
-
-          ```bash
-          curl -fsSLO "https://github.com/${{ github.event.repository.owner.login }}/${{ github.event.repository.name }}/releases/download/${{ github.ref_name }}/unfbackup-${{ github.ref_name }}.tar.gz" \
-            && curl -fsSLO "https://github.com/${{ github.event.repository.owner.login }}/${{ github.event.repository.name }}/releases/download/${{ github.ref_name }}/unfbackup-${{ github.ref_name }}.tar.gz.sha256" \
-            && sha256sum -c "unfbackup-${{ github.ref_name }}.tar.gz.sha256" \
-            && tar -xzf "unfbackup-${{ github.ref_name }}.tar.gz"
-          ```
-
-          The packaged README has setup instructions for each environment.
-
-          - [systemd](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.md#systemd)
-          - [Docker](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.md#docker)
-          - [Docker Compose](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.md#docker-compose)
-
-          ## Docker image
-
-          ```bash
-          docker pull ${{ needs.docker.outputs.image }}
-          ```
-          EOF
-
-      - name: Install Prettier using mise
-        uses: jdx/mise-action@v5
-        with:
-          install_args: prettier
-
-      - name: Format release notes with Prettier
-        run: >-
-          prettier
-          --no-config --no-editorconfig
-          --prose-wrap never --embedded-language-formatting off
-          --write "${{ steps.release_notes.outputs.release_notes }}"
-
       - name: Publish release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
-          body_path: ${{ steps.release_notes.outputs.release_notes }}
+          body_path: release-notes.md
           generate_release_notes: false
           files: |
             ./dist/release/unfbackup.py
