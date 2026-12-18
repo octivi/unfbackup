@@ -84,7 +84,7 @@ class BackupTest(unittest.TestCase):
             ["login", "download", "logout"],
         )
 
-    def run_requests(self, responses, expected_steps):
+    def run_requests(self, responses, expected_steps, *, controller="https://controller.example.com"):
         responses = iter(responses)
 
         def send(adapter, request, **kwargs):
@@ -96,9 +96,9 @@ class BackupTest(unittest.TestCase):
                 status = unfbackup.main()
 
         endpoints = {
-            "login": ("POST", "https://controller.example.com/api/auth/login"),
-            "download": ("GET", "https://controller.example.com/api/backup/download"),
-            "logout": ("POST", "https://controller.example.com/api/auth/logout"),
+            "login": ("POST", f"{controller}/api/auth/login"),
+            "download": ("GET", f"{controller}/api/backup/download"),
+            "logout": ("POST", f"{controller}/api/auth/logout"),
         }
         calls = adapter_send.call_args_list
         self.assertEqual(
@@ -118,6 +118,60 @@ class BackupTest(unittest.TestCase):
     def assert_backup(self, content):
         self.assertEqual(self.output.read_bytes(), content)
         self.assertEqual(list(self.dest_dir.iterdir()), [self.output])
+
+    def test_invalid_controller_urls_are_rejected_before_login(self):
+        for value in (
+            "https://:443",
+            "https://example.com:abc",
+            "https://example.com:65536",
+            "https://example.com:0",
+            "https://example.com:",
+            "https://[bad",
+            "https://[::1]junk",
+            "https://example..com",
+            "https://example%40com",
+            "https://example.com\\other.example.com",
+            "https://example.com\n",
+            "https://url-user:url-secret@example.com",
+            "https://@example.com",
+            "https://example.com?token=url-secret",
+            "https://example.com#url-secret",
+            "https://example.com?",
+            "https://example.com#",
+            "http://example.com",
+        ):
+            with self.subTest(value=value):
+                os.environ["UNFBACKUP_CONTROLLER_URL"] = value
+                status, stdout, stderr = self.run_requests([], [])
+                self.assertEqual((status, stdout), (1, ""))
+                self.assertIn("UNFBACKUP_CONTROLLER_URL must", stderr)
+                self.assertNotIn("Traceback", stderr)
+                self.assertNotIn("url-user", stderr)
+                self.assertNotIn("url-secret", stderr)
+                self.assert_backup(b"previous backup")
+
+    def test_valid_controller_urls_keep_port_and_path_prefix(self):
+        for controller in (
+            "https://controller.example.com",
+            "https://controller.example.com:8443",
+            "https://[2001:db8::1]:8443",
+            "https://controller.example.com/unifi",
+            "https://controller.example.com:8443/proxy/unifi",
+        ):
+            for suffix in ("", "/"):
+                with self.subTest(controller=controller, suffix=suffix):
+                    os.environ["UNFBACKUP_CONTROLLER_URL"] = controller + suffix
+                    result = self.run_requests(
+                        [
+                            response(headers={"X-CSRF-Token": "token"}),
+                            response(headers={"Filename": "controller.unf"}, body=b"new backup"),
+                            response(),
+                        ],
+                        ["login", "download", "logout"],
+                        controller=controller,
+                    )
+                    self.assertEqual(result, (0, f"{self.output}\n", ""))
+                    self.assert_backup(b"new backup")
 
     def test_saves_and_replaces_backup(self):
         body = b"new backup" * unfbackup.CHUNK_SIZE

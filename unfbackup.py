@@ -8,6 +8,7 @@
 
 import gzip
 import os
+import re
 import signal
 import sys
 import zlib
@@ -41,9 +42,33 @@ def env(name):
 
 
 def base_url(value):
-    parsed = urlparse(value)
-    if parsed.scheme != "https" or not parsed.netloc:
-        raise BackupError("UNFBACKUP_CONTROLLER_URL must be an https:// URL with a host")
+    error = "UNFBACKUP_CONTROLLER_URL must be an https:// URL with a valid host and optional port"
+    if "\\" in value or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value):
+        raise BackupError(error)
+    try:
+        parsed = urlparse(value)
+        port = parsed.port
+    except ValueError:
+        raise BackupError(error) from None
+
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise BackupError(error)
+    if parsed.username is not None or parsed.password is not None:
+        raise BackupError("UNFBACKUP_CONTROLLER_URL must not contain credentials")
+    if "?" in value or "#" in value:
+        raise BackupError("UNFBACKUP_CONTROLLER_URL must not contain a query or fragment")
+    if parsed.netloc.endswith(":") or port == 0:
+        raise BackupError(error)
+
+    # Validate the authority with the same URL parser used for HTTP requests.
+    try:
+        prepared = requests.PreparedRequest()
+        prepared.prepare_url(value, None)
+        host = urlparse(prepared.url).hostname
+    except (requests.RequestException, ValueError):
+        raise BackupError(error) from None
+    if not host or (":" not in host and not re.fullmatch(r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.?", host)):
+        raise BackupError(error)
     return value.rstrip("/") + "/"
 
 

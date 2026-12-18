@@ -43,7 +43,13 @@ UNFBACKUP_DEST_DIR="$PWD/backup" \
 .venv/bin/python unfbackup.py
 ```
 
-`UNFBACKUP_CONTROLLER_URL` must be an `https://` URL. The destination directory must already exist.
+`UNFBACKUP_CONTROLLER_URL` must be an `https://` URL with a host and an optional port (1–65535).
+IPv6 addresses must be enclosed in brackets, for example `https://[2001:db8::1]:8443`.
+Credentials, query strings, and fragments are forbidden in the URL. Use the separate username and
+password variables for authentication. A reverse proxy path prefix is supported. For example,
+`https://controller.example.com/unifi` sends the login request to `/unifi/api/auth/login`, with
+download and logout under the same prefix. The trailing slash is optional.
+The destination directory must already exist.
 Backup filenames come from the controller's `Filename` header and are saved with a
 `YYYY.MM.DD-HHMMSS-` prefix unless `UNFBACKUP_DEST_FILENAME` is set. If an automatic name is
 already taken, a numeric suffix (for example `-1` before `.unf`) is added or incremented until
