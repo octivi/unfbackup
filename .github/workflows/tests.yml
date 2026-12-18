@@ -51,33 +51,6 @@ jobs:
     steps:
       - name: Check out repository code
         uses: actions/checkout@v7
-
-      - name: Install Python using mise
-        uses: jdx/mise-action@v5
-        with:
-          install_args: python
-          cache_key: "{{default}}-python-${{ matrix.python }}"
-
-      - name: Check pinned Python version
-        run: |
-          version=$(sed -n 's/^python = "\(.*\)"$/\1/p' mise.toml)
-          test -n "$version"
-          grep -Fq "FROM python:${version}-slim@sha256:" Dockerfile
-
-      - name: Install Python dependencies
-        run: |
-          python -m venv .venv
-          .venv/bin/python -m pip install -r requirements.txt
-
-      - name: Run unit tests
-        run: .venv/bin/python -m unittest discover -v
-
-  release-script:
-    name: Test release script with local Git repositories
-    runs-on: ubuntu-slim
-    steps:
-      - name: Check out repository code
-        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -85,9 +58,28 @@ jobs:
         uses: jdx/mise-action@v5
         with:
           install_args: python
+          cache_key: "{{default}}-python-${{ matrix.python }}"
 
-      - name: Run local release tests
-        run: python -m unittest -v test_release
+      - name: Install Python dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -r requirements.txt
+
+      - name: Check Python version
+        run: |
+          version=$(sed -n 's/^python = "\(.*\)"$/\1/p' mise.toml)
+          test -n "$version"
+          grep -Fq "FROM python:${version}-slim@sha256:" Dockerfile
+          actual=$(.venv/bin/python -c 'import platform; print(platform.python_version())')
+          echo "Python ${actual}"
+          if [[ -n "$MISE_PYTHON_VERSION" ]]; then
+            [[ "$actual" == "$MISE_PYTHON_VERSION".* ]]
+          else
+            test "$actual" = "$version"
+          fi
+
+      - name: Run unit tests
+        run: .venv/bin/python -m unittest discover -v
 
   installation:
     name: Validate Compose and installation
@@ -96,8 +88,18 @@ jobs:
       - name: Check out repository code
         uses: actions/checkout@v7
 
+      - name: Install Python using mise
+        uses: jdx/mise-action@v5
+        with:
+          install_args: python
+
       - name: Validate Compose configuration
         run: docker compose --env-file .env.example --profile manual config --quiet
+
+      - name: Run required scheduler tests
+        env:
+          UNFBACKUP_REQUIRE_COMPOSE: '1'
+        run: python -m unittest -v test_scheduler
 
       - name: Build and test installation
         run: ./tests/test_installation

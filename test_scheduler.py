@@ -6,8 +6,29 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+
+class SchedulerDependencyTests(unittest.TestCase):
+    def test_missing_compose_is_fatal_only_when_required(self):
+        with TemporaryDirectory() as directory:
+            env = dict(os.environ, PATH=directory)
+            env.pop("UNFBACKUP_REQUIRE_COMPOSE", None)
+            command = [sys.executable, "-m", "unittest", "-v", "test_scheduler.SchedulerTests"]
+
+            optional = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
+            self.assertEqual(optional.returncode, 0, optional.stderr)
+            self.assertIn("skipped", optional.stderr)
+
+            required = subprocess.run(
+                command, env=dict(env, UNFBACKUP_REQUIRE_COMPOSE="1"),
+                capture_output=True, text=True, timeout=5,
+            )
+            self.assertNotEqual(required.returncode, 0, required.stderr)
+            self.assertIn("Docker Compose CLI is unavailable", required.stderr)
 
 
 class SchedulerTests(unittest.TestCase):
@@ -16,6 +37,8 @@ class SchedulerTests(unittest.TestCase):
         if not shutil.which("docker") or subprocess.run(
             ["docker", "compose", "version"], capture_output=True,
         ).returncode:
+            if os.environ.get("UNFBACKUP_REQUIRE_COMPOSE") == "1":
+                raise RuntimeError("Docker Compose CLI is unavailable")
             raise unittest.SkipTest("Docker Compose CLI is unavailable")
 
         # Render the actual service command with dummy credentials and no local .env.
