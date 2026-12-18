@@ -52,8 +52,10 @@ def dest_filename(value):
 @contextmanager
 def request(session, method, url, **kwargs):
     try:
-        with session.request(method, url, timeout=TIMEOUT, **kwargs) as response:
+        with session.request(method, url, timeout=TIMEOUT, allow_redirects=False, **kwargs) as response:
             response.raise_for_status()
+            if not 200 <= response.status_code < 300:
+                raise BackupError(f"{method} {url} failed: unexpected HTTP status {response.status_code}")
             yield response
     except requests.RequestException as error:
         raise BackupError(f"{method} {url} failed: {error}") from error
