@@ -157,6 +157,7 @@ main() {
   local release_message="chore: release ${tag}"
   local readme_update="s/^release_tag=v([0-9]+\.[0-9]+\.[0-9]+|X\.Y\.Z)$/release_tag=${tag}/"
   local checked_out_ref release_changes readme_changes commit changes commit_subject tag_object tagged_commit
+  local tagged_readme updated_readme
   cd -- "${__my_dir}/.."
 
   # The release commit advances the checked-out branch, which must be main.
@@ -203,6 +204,14 @@ main() {
     tag_object=$(git rev-parse --verify "${tag_ref}^{tag}") || fail 1 "${tag} already exists as a lightweight tag."
     tagged_commit=$(git rev-parse --verify "${tag_object}^{commit}")
     [[ "${tagged_commit}" == "${commit}" ]] || fail 1 "${tag} already points to a different commit."
+    commit_subject=$(git show -s --format=%s "${tagged_commit}")
+    [[ "${commit_subject}" == "${release_message}" ]] ||
+      fail 1 "${tag} must point to a release commit with the subject '${release_message}'."
+    tagged_readme=$(git show "${tagged_commit}:README.md") ||
+      fail 1 "Cannot read README.md from ${tag}."
+    updated_readme=$(sed -E "${readme_update}" <<< "${tagged_readme}")
+    [[ "${tagged_readme}" == "${updated_readme}" ]] ||
+      fail 1 "README.md in ${tag} has outdated release examples. Expected ${tag}."
   else
     sed -i -E "${readme_update}" README.md
     commit_subject=$(git show -s --format=%s "${commit}")

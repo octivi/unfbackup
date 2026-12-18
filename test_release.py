@@ -336,6 +336,19 @@ class ReleaseTagTests(unittest.TestCase):
         self.assertIn("Release files have changed", result.stderr)
         self.assertEqual(self.repository_state(), before)
 
+    def test_existing_tag_with_outdated_readme_is_rejected(self):
+        self.git("add", "CHANGELOG.md")
+        self.git("commit", "-m", "chore: release v1.2.3")
+        self.git("tag", "-a", "-m", "chore: release v1.2.3", "v1.2.3")
+        self.assert_release_refused_without_changes("README.md", "v1.2.3")
+
+    def test_existing_tag_with_wrong_commit_subject_is_rejected(self):
+        self.readme.write_text(self.readme_after)
+        self.git("add", "CHANGELOG.md", "README.md")
+        self.git("commit", "-m", "Prepare release notes")
+        self.git("tag", "-a", "-m", "Unrelated", "v1.2.3")
+        self.assert_release_refused_without_changes("chore: release v1.2.3")
+
     def test_retry_after_rejected_push(self):
         remote_before = self.git("ls-remote", "origin")
         hook = self.origin / "hooks/update"
@@ -354,6 +367,10 @@ class ReleaseTagTests(unittest.TestCase):
         self.release_and_check_publication()
         self.assertEqual(self.git("rev-parse", "HEAD"), commit)
         self.assertEqual(self.git("rev-parse", "v1.2.3"), tag)
+        self.assertEqual(self.git("--git-dir", str(self.origin), "rev-parse", "v1.2.3"), tag)
+        before = self.repository_state()
+        self.release_and_check_publication()
+        self.assertEqual(self.repository_state(), before)
 
     def test_parallel_releases_are_serialized(self):
         hook = self.origin / "hooks/pre-receive"

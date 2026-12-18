@@ -397,7 +397,10 @@ requested tag and containing release notes. It updates the release tags in the R
 records them together with any pending changelog changes in a single release commit,
 `chore: release v1.3.0`. It creates an annotated tag on that commit and pushes `main` and the tag to
 `origin` atomically. If the push fails, resolve the Git error and rerun the same command to retry
-with the local tag.
+with the local tag. A retry requires an unchanged changelog and README, an annotated tag pointing
+to the current commit on `main`, the release commit subject shown above, and README release examples
+already updated to the requested tag. If these conditions are met, the script reuses the same
+commit and tag, including when both have already been pushed.
 
 The tag push starts the [Release workflow](.github/workflows/release.yml). It runs the
 [Tests workflow](.github/workflows/tests.yml) on the tagged commit and checks the tag and changelog
