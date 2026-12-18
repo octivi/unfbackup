@@ -135,10 +135,14 @@ docker build -t unfbackup .
 
 For a local build, use `unfbackup` as the image name in the following `docker run` command.
 
+On Linux, create the backup directory as your regular user and run the container with your host
+UID/GID. This also works with the published GHCR image without rebuilding it.
+
 ```sh
 release_tag=vX.Y.Z
 mkdir -p backup
 docker run --rm \
+  --user "$(id -u):$(id -g)" \
   -e UNFBACKUP_USERNAME='user' \
   -e UNFBACKUP_PASSWORD='secret' \
   -e UNFBACKUP_CONTROLLER_URL='https://controller.example.com' \
@@ -147,16 +151,15 @@ docker run --rm \
   "ghcr.io/octivi/unfbackup:${release_tag}"
 ```
 
-The container runs as the non-root user `unfbackup` with UID/GID `10001`. The mounted destination
-directory must be writable by that UID/GID. To match the owner of the host backup directory, build
-the image locally with your UID/GID.
+By default, the image runs as the non-root user `unfbackup` with UID/GID `10001:10001`.
+To use that identity, prepare a dedicated host directory owned by those numeric IDs:
 
 ```sh
-docker build \
-  --build-arg UNFBACKUP_UID="$(id -u)" \
-  --build-arg UNFBACKUP_GID="$(id -g)" \
-  -t unfbackup .
+sudo install -d -o 10001 -g 10001 -m 0700 backup-service
 ```
+
+Omit `--user` from the preceding `docker run` command and mount `"$PWD/backup-service:/backup"`.
+The host directory must be writable by the UID/GID used to run the container.
 
 ## Docker Compose
 
@@ -169,12 +172,13 @@ cp .env.example .env
 Set the controller credentials in `.env`. For Compose, backups are written to `UNFBACKUP_OUTPUT_DIR`
 on the host and mounted as `/backup` inside the container.
 
-If you use a bind-mounted host directory, make sure it is writable by the image UID/GID. Setting
-ownership for `/backup` in the Dockerfile only affects the image directory; a bind mount replaces it
-with the host directory at runtime.
+If you use a bind-mounted host directory, make sure it is writable by the container's runtime
+UID/GID. Setting ownership for `/backup` in the Dockerfile only affects the image directory; a bind
+mount replaces it with the host directory at runtime.
 
 The easiest option is to run the container with your local UID/GID and create the backup directory
-as your user. Use numeric values in `.env`; command substitutions such as `$(id -u)` are not
+as your user. Compose uses these IDs both when building the local image and when running the
+container. Use numeric values in `.env`; command substitutions such as `$(id -u)` are not
 evaluated inside `.env` files.
 
 ```sh

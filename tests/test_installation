@@ -18,10 +18,20 @@ docker run --rm --network none "${image}" sh -ec '
   python -c "import unfbackup; from tempfile import NamedTemporaryFile; NamedTemporaryFile(dir=\"/backup\").close()"
 '
 
-# Run the documented installation twice in a disposable container as root.
-# Only systemctl is stubbed, since systemd is not running in this container.
 fixture=$(mktemp -d)
 trap 'rm -rf -- "${fixture}"' EXIT
+
+# Exercise the documented --user override with a regular host-owned bind mount.
+mkdir -m 0755 "${fixture}/backup"
+host_uid=$(id -u)
+host_gid=$(id -g)
+docker run --rm --network none --user "${host_uid}:${host_gid}" \
+  --volume "${fixture}/backup:/backup" "${image}" \
+  python -c 'from tempfile import NamedTemporaryFile; NamedTemporaryFile(dir="/backup").close()'
+rmdir "${fixture}/backup"
+
+# Run the documented installation twice in a disposable container as root.
+# Only systemctl is stubbed, since systemd is not running in this container.
 cp unfbackup.py requirements.txt .env.example "${fixture}/"
 cp -R systemd "${fixture}/"
 awk '/^id -u unfbackup / { installing = 1 } installing && /^```/ { exit } installing' README.md > "${fixture}/install.sh"
