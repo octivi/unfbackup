@@ -5,6 +5,7 @@
 import os
 import shutil
 import subprocess
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -34,7 +35,11 @@ class ReleaseTagTests(unittest.TestCase):
         self.repo = self.root / "checkout"
         self.repo.mkdir()
         self.origin = self.root / "origin.git"
-        self.env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", LC_ALL="C")
+        template = self.root / "template"
+        template.mkdir()
+        self.env["GIT_TEMPLATE_DIR"] = str(template)
         self.git("init", "--initial-branch=main", "--bare", str(self.origin))
         self.git("init", "--initial-branch=main")
         self.git("config", "user.name", "Release Test")
@@ -54,12 +59,13 @@ class ReleaseTagTests(unittest.TestCase):
     def git(self, *args):
         return subprocess.check_output(
             ["git", *args], cwd=self.repo, env=self.env, text=True, stderr=subprocess.PIPE,
+            timeout=30,
         ).strip()
 
     def release(self, *args):
         return subprocess.run(
             ["./scripts/release", *args], cwd=self.repo, env=self.env,
-            capture_output=True, text=True,
+            capture_output=True, text=True, timeout=30,
         )
 
     def repository_state(self):
@@ -170,14 +176,78 @@ class ReleaseTagTests(unittest.TestCase):
         self.readme.write_text(self.readme_after)
         self.release_and_check_publication()
 
+    def test_wrong_branch_is_rejected(self):
+        self.git("checkout", "-b", "development")
+        before = self.repository_state()
+        result = self.release("v1.2.3")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Check out main first", result.stderr)
+        self.assertEqual(self.repository_state(), before)
+        self.assertEqual(self.git("branch", "--show-current"), "development")
+
+    def test_changes_outside_release_files_are_rejected(self):
+        path = self.repo / "scripts/release"
+        original = path.read_text()
+        for case in ("untracked", "unstaged", "staged"):
+            with self.subTest(case=case):
+                if case == "untracked":
+                    changed = self.repo / "untracked.txt"
+                    changed.write_text("Unrelated file\n")
+                else:
+                    changed = path
+                    changed.write_text(original + "\n# Unrelated change\n")
+                    if case == "staged":
+                        self.git("add", "scripts/release")
+                before = self.repository_state()
+                contents = changed.read_bytes()
+                result = self.release("v1.2.3")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("changes outside CHANGELOG.md", result.stderr)
+                self.assertEqual(self.repository_state(), before)
+                self.assertEqual(changed.read_bytes(), contents)
+                if case == "untracked":
+                    changed.unlink()
+                else:
+                    self.git("restore", "--source=HEAD", "--staged", "--worktree", "scripts/release")
+
+    def test_existing_incompatible_tags_are_rejected(self):
+        self.git("add", "CHANGELOG.md")
+        self.git("commit", "-m", "Prepare release notes")
+        for case, args, message in (
+            ("lightweight", ("v1.2.3",), "lightweight tag"),
+            ("different commit", ("-a", "-m", "Old release", "v1.2.3", "HEAD^"),
+             "already points to a different commit"),
+        ):
+            with self.subTest(case=case):
+                self.git("tag", *args)
+                before = self.repository_state()
+                result = self.release("v1.2.3")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(self.repository_state(), before)
+                self.git("tag", "-d", "v1.2.3")
+
+    def test_existing_tag_with_changed_release_notes_is_rejected(self):
+        self.release_and_check_publication()
+        with self.changelog.open("a") as changelog:
+            changelog.write("\n- Additional notes.\n")
+        before = self.repository_state()
+        result = self.release("v1.2.3")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Release files have changed", result.stderr)
+        self.assertEqual(self.repository_state(), before)
+
     def test_retry_after_rejected_push(self):
         remote_before = self.git("ls-remote", "origin")
-        hook = self.origin / "hooks/pre-receive"
-        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook = self.origin / "hooks/update"
+        hook.parent.mkdir(exist_ok=True)
+        # Reject only the tag. Atomic push must also leave main unchanged.
+        hook.write_text('#!/bin/sh\n[ "$1" != refs/tags/v1.2.3 ]\n')
         hook.chmod(0o755)
         result = self.release("v1.2.3")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Push failed", result.stderr)
+        self.assertIn("atomic push failure", result.stderr)
         self.assertEqual(self.git("ls-remote", "origin"), remote_before)
         commit = self.git("rev-parse", "HEAD")
         tag = self.git("rev-parse", "v1.2.3")
@@ -185,3 +255,51 @@ class ReleaseTagTests(unittest.TestCase):
         self.release_and_check_publication()
         self.assertEqual(self.git("rev-parse", "HEAD"), commit)
         self.assertEqual(self.git("rev-parse", "v1.2.3"), tag)
+
+    def test_parallel_releases_are_serialized(self):
+        hook = self.origin / "hooks/pre-receive"
+        hook.parent.mkdir(exist_ok=True)
+        ready = self.root / "push-ready"
+        proceed = self.root / "push-proceed"
+        env = dict(self.env, RELEASE_READY=str(ready), RELEASE_PROCEED=str(proceed))
+        hook.write_text(
+            '#!/bin/sh\n'
+            'touch "$RELEASE_READY"\n'
+            'while [ ! -f "$RELEASE_PROCEED" ]; do sleep 0.05; done\n'
+        )
+        hook.chmod(0o755)
+        remote_before = self.git("ls-remote", "origin")
+        with subprocess.Popen(
+            ["./scripts/release", "v1.2.3"], cwd=self.repo, env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        ) as first:
+            try:
+                deadline = time.monotonic() + 15
+                while not ready.exists() and first.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue(ready.exists(), "First release did not reach the push hook")
+                before = self.repository_state()
+                self.assertEqual(self.git("ls-remote", "origin"), remote_before)
+                second = self.release("v1.2.3")
+                self.assertNotEqual(second.returncode, 0)
+                self.assertIn("Cannot acquire the release lock", second.stderr)
+                self.assertEqual(self.repository_state(), before)
+            finally:
+                proceed.touch()
+                try:
+                    _, stderr = first.communicate(timeout=30)
+                except subprocess.TimeoutExpired:
+                    first.kill()
+                    first.communicate()
+                    raise
+            self.assertEqual(first.returncode, 0, stderr)
+        self.assertFalse((self.repo / ".git/unfbackup-release.lock").exists())
+        self.assertEqual(
+            self.git("--git-dir", str(self.origin), "show-ref", "--heads", "--tags"),
+            self.git("show-ref", "--heads", "--tags"),
+        )
+        hook.unlink()
+        # A later invocation can acquire the lock and reuse the published release.
+        before = self.repository_state()
+        self.release_and_check_publication()
+        self.assertEqual(self.repository_state(), before)

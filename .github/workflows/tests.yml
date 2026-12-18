@@ -45,7 +45,9 @@ jobs:
     runs-on: ubuntu-slim
     strategy:
       matrix:
-        python: [python@3.11, python]
+        python: ['3.11', pinned]
+    env:
+      MISE_PYTHON_VERSION: ${{ matrix.python != 'pinned' && matrix.python || '' }}
     steps:
       - name: Check out repository code
         uses: actions/checkout@v7
@@ -53,7 +55,8 @@ jobs:
       - name: Install Python using mise
         uses: jdx/mise-action@v5
         with:
-          install_args: ${{ matrix.python }}
+          install_args: python
+          cache_key: "{{default}}-python-${{ matrix.python }}"
 
       - name: Check pinned Python version
         run: |
@@ -63,11 +66,28 @@ jobs:
 
       - name: Install Python dependencies
         run: |
-          mise exec ${{ matrix.python }} -- python -m venv .venv
+          python -m venv .venv
           .venv/bin/python -m pip install -r requirements.txt
 
       - name: Run unit tests
         run: .venv/bin/python -m unittest discover -v
+
+  release-script:
+    name: Test release script with local Git repositories
+    runs-on: ubuntu-slim
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Python using mise
+        uses: jdx/mise-action@v5
+        with:
+          install_args: python
+
+      - name: Run local release tests
+        run: python -m unittest -v test_release
 
   installation:
     name: Validate Compose and installation
