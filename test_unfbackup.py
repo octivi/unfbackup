@@ -133,6 +133,33 @@ class BackupTest(unittest.TestCase):
         self.assertEqual(self.output.read_bytes(), content)
         self.assertEqual(list(self.dest_dir.iterdir()), [self.output])
 
+    def test_load_config_without_session(self):
+        os.environ["UNFBACKUP_PASSWORD"] = "config-secret"
+        with patch.object(requests, "Session") as session:
+            config = unfbackup.load_config()
+            self.assertEqual(config.username, "user")
+            self.assertEqual(config.password, "config-secret")
+            self.assertEqual(config.controller, "https://controller.example.com/")
+            self.assertEqual(config.dest_dir, self.dest_dir)
+            self.assertEqual(config.configured_filename, self.output.name)
+            self.assertTrue(config.verify_tls)
+            self.assertNotIn("config-secret", repr(config))
+
+            os.environ["UNFBACKUP_DEST_FILENAME"] = ""
+            os.environ["UNFBACKUP_ALLOW_INSECURE_TLS"] = "YES"
+            config = unfbackup.load_config()
+            self.assertIsNone(config.configured_filename)
+            self.assertFalse(config.verify_tls)
+            session.assert_not_called()
+
+    def test_load_config_rejects_conflicting_tls_settings_without_session(self):
+        os.environ["UNFBACKUP_ALLOW_INSECURE_TLS"] = "yes"
+        os.environ["REQUESTS_CA_BUNDLE"] = "/custom-ca.pem"
+        with patch.object(requests, "Session") as session:
+            with self.assertRaisesRegex(unfbackup.BackupError, "UNFBACKUP_ALLOW_INSECURE_TLS conflicts"):
+                unfbackup.load_config()
+            session.assert_not_called()
+
     def test_missing_required_environment_variables(self):
         for name in (
             "UNFBACKUP_USERNAME",
@@ -267,6 +294,25 @@ class BackupTest(unittest.TestCase):
                 self.assertEqual((status, stdout), (1, ""))
                 self.assertIn("login response did not include X-CSRF-Token", stderr)
                 self.assert_backup(b"previous backup")
+
+    def test_login_response_close_error_attempts_logout(self):
+        close = requests.Response.close
+
+        def close_response(response):
+            close(response)
+            if response.url.endswith("/api/auth/login"):
+                raise requests.ConnectionError("login response close failed")
+
+        with patch.object(requests.Response, "close", autospec=True, side_effect=close_response):
+            status, stdout, stderr = self.run_requests(
+                [response(headers={"X-CSRF-Token": "token"}), response()],
+                ["login", "logout"],
+            )
+        self.assertEqual((status, stdout, stderr), (
+            1, "",
+            "unfbackup: POST https://controller.example.com/api/auth/login failed: login response close failed\n",
+        ))
+        self.assert_backup(b"previous backup")
 
     def test_unauthorized_requests(self):
         for status_code in (401, 403):

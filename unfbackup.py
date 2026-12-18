@@ -15,6 +15,7 @@ import unicodedata
 import warnings
 import zlib
 from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -34,6 +35,16 @@ TRUTHY = {"1", "true", "yes"}
 
 class BackupError(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class BackupConfig:
+    username: str
+    password: str = field(repr=False)
+    controller: str
+    dest_dir: Path
+    configured_filename: str | None
+    verify_tls: bool
 
 
 def env(name):
@@ -118,6 +129,30 @@ def dest_filename(value):
     return value
 
 
+def load_config():
+    username = env("UNFBACKUP_USERNAME")
+    password = read_password()
+    controller = base_url(env("UNFBACKUP_CONTROLLER_URL"))
+    dest_dir = Path(env("UNFBACKUP_DEST_DIR"))
+    configured_filename = dest_filename(os.environ.get("UNFBACKUP_DEST_FILENAME", ""))
+    verify_tls = os.environ.get("UNFBACKUP_ALLOW_INSECURE_TLS", "").lower() not in TRUTHY
+
+    if not dest_dir.is_dir():
+        raise BackupError(f"UNFBACKUP_DEST_DIR is not an existing directory: {dest_dir}")
+
+    if not verify_tls and (os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get("CURL_CA_BUNDLE")):
+        raise BackupError("UNFBACKUP_ALLOW_INSECURE_TLS conflicts with REQUESTS_CA_BUNDLE or CURL_CA_BUNDLE")
+
+    return BackupConfig(
+        username=username,
+        password=password,
+        controller=controller,
+        dest_dir=dest_dir,
+        configured_filename=configured_filename,
+        verify_tls=verify_tls,
+    )
+
+
 @contextmanager
 def operation_timeout(seconds, operation):
     # A socket read timeout cannot interrupt a continuously flowing response.
@@ -145,6 +180,30 @@ def request(session, method, url, **kwargs):
             yield response
     except (requests.RequestException, HTTPError) as error:
         raise BackupError(f"{method} {url} failed: {error}") from error
+
+
+@contextmanager
+def login(session, config):
+    with request(
+        session,
+        "POST",
+        urljoin(config.controller, "api/auth/login"),
+        json={"username": config.username, "password": config.password},
+    ) as response:
+        csrf_token = response.headers.get("X-CSRF-Token")
+        if not csrf_token:
+            raise BackupError("login response did not include X-CSRF-Token")
+        yield csrf_token
+
+
+def logout(session, controller, csrf_token):
+    with request(
+        session,
+        "POST",
+        urljoin(controller, "api/auth/logout"),
+        headers={"X-CSRF-Token": csrf_token},
+    ):
+        pass
 
 
 def save_backup(response, output_path, *, replace_existing):
@@ -222,51 +281,28 @@ def download_backup(session, controller, dest_dir, configured_filename):
 
 
 def run_backup():
-    username = env("UNFBACKUP_USERNAME")
-    password = read_password()
-    controller = base_url(env("UNFBACKUP_CONTROLLER_URL"))
-    dest_dir = Path(env("UNFBACKUP_DEST_DIR"))
-    configured_filename = dest_filename(os.environ.get("UNFBACKUP_DEST_FILENAME", ""))
-    verify_tls = os.environ.get("UNFBACKUP_ALLOW_INSECURE_TLS", "").lower() not in TRUTHY
-
-    if not dest_dir.is_dir():
-        raise BackupError(f"UNFBACKUP_DEST_DIR is not an existing directory: {dest_dir}")
-
-    if not verify_tls and (os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get("CURL_CA_BUNDLE")):
-        raise BackupError("UNFBACKUP_ALLOW_INSECURE_TLS conflicts with REQUESTS_CA_BUNDLE or CURL_CA_BUNDLE")
+    config = load_config()
 
     with requests.Session() as session, warnings.catch_warnings():
-        if not verify_tls:
+        if not config.verify_tls:
             print("unfbackup: warning: TLS certificate verification is disabled", file=sys.stderr)
             warnings.simplefilter("ignore", InsecureRequestWarning)
-        session.verify = verify_tls
+        session.verify = config.verify_tls
         csrf_token = None
         output_path = None
         try:
             with operation_timeout(BACKUP_TIMEOUT, "backup"):
-                with request(
-                    session,
-                    "POST",
-                    urljoin(controller, "api/auth/login"),
-                    json={"username": username, "password": password},
-                ) as login:
-                    csrf_token = login.headers.get("X-CSRF-Token")
-                    if not csrf_token:
-                        raise BackupError("login response did not include X-CSRF-Token")
+                # Keep the token even if closing the login response fails.
+                with login(session, config) as csrf_token:
+                    pass
 
-                output_path = download_backup(session, controller, dest_dir, configured_filename)
+                output_path = download_backup(session, config.controller, config.dest_dir, config.configured_filename)
                 print(output_path)
         finally:
             if csrf_token:
                 try:
                     with operation_timeout(LOGOUT_TIMEOUT, "logout"):
-                        with request(
-                            session,
-                            "POST",
-                            urljoin(controller, "api/auth/logout"),
-                            headers={"X-CSRF-Token": csrf_token},
-                        ):
-                            pass
+                        logout(session, config.controller, csrf_token)
                 except BackupError as error:
                     if output_path is not None:
                         raise BackupError(f"backup saved to {output_path}, but logout failed: {error}") from error
