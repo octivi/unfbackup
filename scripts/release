@@ -68,20 +68,43 @@ validate_changelog() {
   # Require the documented heading and count duplicate versions, including
   # the unbracketed and v-prefixed forms accepted by the release notes action.
   release_date=$(awk -v version="${version}" '
+    # Keep visible text around comments, carrying comment state across lines.
+    function visible_text(line, text, start, finish) {
+      while (line != "") {
+        if (in_comment) {
+          finish = index(line, "-->")
+          if (!finish) return text
+          line = substr(line, finish + 3)
+          in_comment = 0
+        } else {
+          start = index(line, "<!--")
+          if (!start) return text line
+          text = text substr(line, 1, start - 1)
+          line = substr(line, start + 4)
+          in_comment = 1
+        }
+      }
+      return text
+    }
     BEGIN { prefix = "## [" version "] - " }
-    /^## / {
+    {
+      original = $0
+      $0 = visible_text($0)
+    }
+    /^[[:blank:]]*##([[:blank:]]|$)/ {
       sections++
       heading = $2
       sub(/^\[/, "", heading)
       sub(/\]$/, "", heading)
       sub(/^v/, "", heading)
       if (heading == version) matches++
-      if (sections == 1 && index($0, prefix) == 1)
-        date = substr($0, length(prefix) + 1)
+      if (sections == 1 && index(original, prefix) == 1)
+        date = substr(original, length(prefix) + 1)
       next
     }
-    # Category headings and link reference definitions are not release notes.
-    sections == 1 && /[^[:space:]]/ && !/^[[:space:]]*(#|\[[^]]+\]:)/ {
+    # Ignore category headings, link reference definitions and empty list items.
+    sections == 1 && /[^[:space:]]/ && !/^[[:space:]]*(#|\[[^]]+\]:)/ &&
+      !/^[[:space:]]*([-+*]|[0-9]+[.)])[[:space:]]*$/ {
       body = 1
     }
     END {

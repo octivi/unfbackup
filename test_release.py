@@ -54,7 +54,11 @@ class ReleaseTagTests(unittest.TestCase):
         self.git("commit", "-m", "Initial commit")
         self.git("push", "origin", "main")
         self.changelog = self.repo / "CHANGELOG.md"
-        self.changelog.write_text("# Changelog\n\n" + self.release_entry + "\n" + self.previous_entry)
+        notes = self.release_entry.replace(
+            "- Fix a bug.", "### Fixed\n\n<!-- Internal note\n## [1.2.3]\n-->\n"
+            "- <!-- Issue context -->Fix a bug.<!-- More context -->",
+        )
+        self.changelog.write_text("# Changelog\n\n" + notes + "\n" + self.previous_entry)
 
     def git(self, *args):
         return subprocess.check_output(
@@ -116,6 +120,13 @@ class ReleaseTagTests(unittest.TestCase):
             "duplicate alternate heading": (
                 self.release_entry + "\n" + self.release_entry.replace("[1.2.3]", "v1.2.3")
             ),
+            "duplicate tab heading": (
+                self.release_entry + "\n" + self.release_entry.replace("## ", "##\t")
+            ),
+            "duplicate indented heading": (
+                self.release_entry + "\n" + self.release_entry.replace("## ", "  ##  ")
+            ),
+            "wrong first heading format": self.release_entry.replace("## ", "##\t"),
             "missing date": "## [1.2.3]\n\n- Fix a bug.\n",
             "malformed date": self.release_entry.replace("2026-12-18", "2026-2-3"),
             "invalid calendar date": self.release_entry.replace("2026-12-18", "2026-02-30"),
@@ -125,6 +136,16 @@ class ReleaseTagTests(unittest.TestCase):
                 "[1.2.3]: https://example.invalid/v1.2.3\n"
             ),
         }
+        heading = "## [1.2.3] - 2026-12-18\n\n"
+        cases.update({
+            "only comment": heading + "<!-- TODO -->\n",
+            "only multiline comment": heading + "<!-- TODO\n- Fix a bug.\n-->\n",
+            "category and comment": heading + "### Fixed\n\n<!-- TODO -->\n",
+            "multiple comments": heading + "<!-- TODO --> <!-- More notes -->\n",
+            "empty list markers": heading + "-\n+\n*\n1.\n2)\n",
+            "empty list marker with comment": heading + "- <!-- TODO -->\n",
+            "notes in next section": heading + self.previous_entry.replace("## ", "##\t"),
+        })
         # A pending staged entry must survive a failed release as well.
         self.git("add", "CHANGELOG.md")
         for case, entry in cases.items():
@@ -134,11 +155,18 @@ class ReleaseTagTests(unittest.TestCase):
                 else:
                     self.changelog.write_text("# Changelog\n\n" + entry)
                 before = self.repository_state()
-                for args in (("v1.2.3",), ("--check-changelog", "v1.2.3")):
+                for args in (("--check-changelog", "v1.2.3"), ("v1.2.3",)):
                     result = self.release(*args)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("CHANGELOG.md", result.stderr)
+                    self.assertEqual(result.stdout, "")
                     self.assertEqual(self.repository_state(), before)
+                    self.assertEqual(self.readme.read_text(), self.readme_before)
+                    if entry is None:
+                        self.assertFalse(self.changelog.exists())
+                    else:
+                        self.assertEqual(self.changelog.read_text(), "# Changelog\n\n" + entry)
+                    self.assertFalse((self.repo / ".git/unfbackup-release.lock").exists())
 
     def test_check_changelog_on_tagged_commit(self):
         self.git("add", "CHANGELOG.md")
