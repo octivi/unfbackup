@@ -88,7 +88,10 @@ class BackupTest(unittest.TestCase):
         responses = iter(responses)
 
         def send(adapter, request, **kwargs):
-            return adapter.build_response(request, next(responses))
+            result = next(responses)
+            if isinstance(result, requests.RequestException):
+                raise result
+            return adapter.build_response(request, result)
 
         stdout, stderr = StringIO(), StringIO()
         with patch.object(requests.adapters.HTTPAdapter, "send", autospec=True, side_effect=send) as adapter_send:
@@ -107,17 +110,109 @@ class BackupTest(unittest.TestCase):
         )
         for step, call in zip(expected_steps, calls):
             self.assertEqual(call.kwargs["timeout"], (unfbackup.CONNECT_TIMEOUT, unfbackup.READ_TIMEOUT))
+            self.assertTrue(call.kwargs["verify"])
             if step == "download":
                 self.assertTrue(call.kwargs["stream"])
                 self.assertEqual(call.args[1].headers["Accept-Encoding"], "identity")
             if step == "logout":
                 self.assertEqual(call.args[1].headers["X-CSRF-Token"], "token")
-        self.assertNotIn(os.environ["UNFBACKUP_PASSWORD"], stderr.getvalue())
+        self.assertNotIn("password", stderr.getvalue())
+        self.assertNotIn("Traceback", stderr.getvalue())
         return status, stdout.getvalue(), stderr.getvalue()
 
     def assert_backup(self, content):
         self.assertEqual(self.output.read_bytes(), content)
         self.assertEqual(list(self.dest_dir.iterdir()), [self.output])
+
+    def test_missing_required_environment_variables(self):
+        for name in (
+            "UNFBACKUP_USERNAME",
+            "UNFBACKUP_PASSWORD",
+            "UNFBACKUP_CONTROLLER_URL",
+            "UNFBACKUP_DEST_DIR",
+        ):
+            for value in (None, ""):
+                with self.subTest(name=name, value=value), patch.dict(os.environ):
+                    if value is None:
+                        del os.environ[name]
+                    else:
+                        os.environ[name] = value
+                    status, stdout, stderr = self.run_requests([], [])
+                    self.assertEqual((status, stdout), (1, ""))
+                    self.assertIn(f"missing required environment variable: {name}", stderr)
+                    self.assert_backup(b"previous backup")
+
+    def test_destination_must_be_an_existing_directory(self):
+        for path in (self.dest_dir / "missing", self.output):
+            with self.subTest(path=path):
+                os.environ["UNFBACKUP_DEST_DIR"] = str(path)
+                status, stdout, stderr = self.run_requests([], [])
+                self.assertEqual((status, stdout), (1, ""))
+                self.assertIn("UNFBACKUP_DEST_DIR is not an existing directory", stderr)
+                self.assert_backup(b"previous backup")
+
+    def test_configured_filename_must_not_be_a_path(self):
+        for filename in (".", "..", "/absolute.unf", "../outside.unf", "sub/file.unf", "sub\\file.unf"):
+            with self.subTest(filename=filename):
+                os.environ["UNFBACKUP_DEST_FILENAME"] = filename
+                status, stdout, stderr = self.run_requests([], [])
+                self.assertEqual((status, stdout), (1, ""))
+                self.assertIn("UNFBACKUP_DEST_FILENAME must be a file name", stderr)
+                self.assert_backup(b"previous backup")
+
+    def test_missing_csrf_token_stops_before_download(self):
+        for headers in ({}, {"X-CSRF-Token": ""}):
+            with self.subTest(headers=headers):
+                status, stdout, stderr = self.run_requests([response(headers=headers)], ["login"])
+                self.assertEqual((status, stdout), (1, ""))
+                self.assertIn("login response did not include X-CSRF-Token", stderr)
+                self.assert_backup(b"previous backup")
+
+    def test_unauthorized_requests(self):
+        for status_code in (401, 403):
+            for step in ("login", "download", "logout"):
+                with self.subTest(status=status_code, step=step):
+                    self.output.write_bytes(b"previous backup")
+                    if step == "login":
+                        result = self.run_requests([response(status=status_code)], ["login"])
+                    elif step == "download":
+                        result = self.run_backup(b"new backup", download_status=status_code)
+                    else:
+                        result = self.run_backup(b"new backup", logout_status=status_code)
+                    status, stdout, stderr = result
+                    self.assertEqual(status, 1)
+                    self.assertIn(str(status_code), stderr)
+                    if step == "logout":
+                        self.assertEqual(stdout, f"{self.output}\n")
+                        self.assertIn("but logout failed", stderr)
+                        self.assert_backup(b"new backup")
+                    else:
+                        self.assertEqual(stdout, "")
+                        self.assertIn(f"/api/{'auth/login' if step == 'login' else 'backup/download'} failed", stderr)
+                        self.assert_backup(b"previous backup")
+
+    def test_login_transport_errors_stop_before_download(self):
+        for error in (
+            requests.exceptions.SSLError("certificate verify failed"),
+            requests.exceptions.ConnectTimeout("connection timed out"),
+        ):
+            with self.subTest(error=error):
+                status, stdout, stderr = self.run_requests([error], ["login"])
+                self.assertEqual((status, stdout), (1, ""))
+                self.assertIn("api/auth/login failed", stderr)
+                self.assertIn(str(error), stderr)
+                self.assert_backup(b"previous backup")
+
+    def test_download_read_timeout_preserves_previous_backup(self):
+        error = requests.exceptions.ReadTimeout("read timed out")
+        status, stdout, stderr = self.run_requests(
+            [response(headers={"X-CSRF-Token": "token"}), error, response()],
+            ["login", "download", "logout"],
+        )
+        self.assertEqual((status, stdout), (1, ""))
+        self.assertIn("api/backup/download failed", stderr)
+        self.assertIn(str(error), stderr)
+        self.assert_backup(b"previous backup")
 
     def test_invalid_controller_urls_are_rejected_before_login(self):
         for value in (
@@ -357,6 +452,20 @@ class BackupTest(unittest.TestCase):
         self.assertEqual((status, stdout), (1, ""))
         self.assertIn("No space left on device", stderr)
         self.assert_backup(b"previous backup")
+
+    def test_replace_error_preserves_previous_backup(self):
+        for logout_status in (200, 500):
+            with self.subTest(logout_status=logout_status):
+                with patch("unfbackup.os.replace", side_effect=OSError(errno.EACCES, "Permission denied")):
+                    status, stdout, stderr = self.run_backup(b"new backup", logout_status=logout_status)
+                self.assertEqual((status, stdout), (1, ""))
+                self.assertIn("Permission denied", stderr)
+                if logout_status == 500:
+                    self.assertIn("logout failed", stderr)
+                    self.assertIn("500", stderr)
+                else:
+                    self.assertNotIn("logout failed", stderr)
+                self.assert_backup(b"previous backup")
 
     def test_logout_error_reports_saved_backup(self):
         status, stdout, stderr = self.run_backup(b"new backup", logout_status=500)

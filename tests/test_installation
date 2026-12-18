@@ -21,6 +21,18 @@ docker run --rm --network none "${image}" sh -ec '
 fixture=$(mktemp -d)
 trap 'rm -rf -- "${fixture}"' EXIT
 
+# Run the image's default command with dummy credentials and no network access.
+# A closed loopback port must fail at login without reporting a saved backup.
+status=0
+docker run --rm --network none --env-file .env.example \
+  -e UNFBACKUP_CONTROLLER_URL=https://127.0.0.1:1 \
+  -e UNFBACKUP_DEST_DIR=/backup \
+  "${image}" > "${fixture}/stdout" 2> "${fixture}/stderr" || status=$?
+test "${status}" = 1
+test ! -s "${fixture}/stdout"
+cat "${fixture}/stderr"
+grep -q 'api/auth/login failed' "${fixture}/stderr"
+
 # Exercise the documented --user override with a regular host-owned bind mount.
 mkdir -m 0755 "${fixture}/backup"
 host_uid=$(id -u)

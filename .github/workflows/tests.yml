@@ -59,3 +59,16 @@ jobs:
 
       - name: Run unit tests
         run: .venv/bin/python -m unittest discover -v
+
+  installation:
+    name: Validate Compose and installation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v7
+
+      - name: Validate Compose configuration
+        run: docker compose --env-file .env.example --profile manual config --quiet
+
+      - name: Build and test installation
+        run: ./tests/test_installation
