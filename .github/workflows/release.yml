@@ -83,6 +83,8 @@ jobs:
     steps:
       - name: Checkout repository code
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Prepare release artifacts
         run: |

@@ -34,6 +34,8 @@ jobs:
     steps:
       - name: Check out repository code
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install tools using mise
         uses: jdx/mise-action@v5
