@@ -84,7 +84,7 @@ def request(session, method, url, **kwargs):
         raise BackupError(f"{method} {url} failed: {error}") from error
 
 
-def save_backup(response, output_path):
+def save_backup(response, output_path, *, replace_existing):
     encoding = response.headers.get("Content-Encoding", "identity").strip().lower()
     if encoding not in {"identity", "gzip", "x-gzip"}:
         raise BackupError(f"unsupported download Content-Encoding: {encoding}")
@@ -107,8 +107,21 @@ def save_backup(response, output_path):
                 raise BackupError("download response did not include backup data")
             temporary_file.flush()
             os.fsync(temporary_file.fileno())
-        temporary_path.replace(output_path)
-        temporary_path = None
+        if replace_existing:
+            temporary_path.replace(output_path)
+            temporary_path = None
+            return output_path
+
+        candidate = output_path
+        counter = 0
+        while True:
+            try:
+                # Publish the complete file atomically, failing if the name is taken.
+                os.link(temporary_path, candidate)
+                return candidate
+            except FileExistsError:
+                counter += 1
+                candidate = output_path.with_name(f"{output_path.stem}-{counter}{output_path.suffix}")
     except (EOFError, gzip.BadGzipFile, zlib.error) as error:
         raise BackupError(f"invalid gzip download response: {error}") from error
     finally:
@@ -137,8 +150,7 @@ def download_backup(session, controller, dest_dir, configured_filename):
         output_filename = configured_filename or f"{datetime.now():%Y.%m.%d-%H%M%S}-{filename}"
         output_path = dest_dir / output_filename
 
-        save_backup(response, output_path)
-        return output_path
+        return save_backup(response, output_path, replace_existing=bool(configured_filename))
 
 
 def run_backup():

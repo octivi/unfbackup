@@ -45,7 +45,9 @@ UNFBACKUP_DEST_DIR="$PWD/backup" \
 
 `UNFBACKUP_CONTROLLER_URL` must be an `https://` URL. The destination directory must already exist.
 Backup filenames come from the controller's `Filename` header and are saved with a
-`YYYY.MM.DD-HHMMSS-` prefix unless `UNFBACKUP_DEST_FILENAME` is set.
+`YYYY.MM.DD-HHMMSS-` prefix unless `UNFBACKUP_DEST_FILENAME` is set. If an automatic name is
+already taken, a numeric suffix (for example `-1` before `.unf`) is added or incremented until
+the backup can be published atomically without overwriting an existing file.
 
 ## Configuration
 
@@ -73,8 +75,11 @@ Backup files have owner-only permissions. A download must return HTTP 200 withou
 header, include a Filename header, contain nonempty data, and have no HTML or JSON media type.
 The client requests uncompressed data and also supports gzip-encoded responses, checking their
 integrity during decompression. Other content encodings are rejected. The client also checks the
-transfer length when Content-Length is available. An existing backup is atomically replaced only
-after these checks and a successful write. Binary responses without a declared length are supported.
+transfer length when Content-Length is available. With a fixed filename, an existing backup is
+atomically replaced only after these checks and a successful write. Automatic filenames use hard
+links to publish complete backups without overwriting existing files, including during concurrent
+runs, so the destination filesystem must support hard links. Binary responses without a declared
+length are supported.
 These checks cannot establish the validity or restorability of the backup archive itself.
 
 HTTP requests use a 10-second connection timeout and a 60-second read inactivity timeout.

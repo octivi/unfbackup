@@ -9,12 +9,16 @@ import errno
 import gzip
 import os
 import signal
+import stat
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime
 from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Barrier
 from unittest.mock import patch
 
 import requests
@@ -119,6 +123,62 @@ class BackupTest(unittest.TestCase):
         body = b"new backup" * unfbackup.CHUNK_SIZE
         self.assertEqual(self.run_backup(body), (0, f"{self.output}\n", ""))
         self.assert_backup(body)
+        self.assertEqual(stat.S_IMODE(self.output.stat().st_mode), 0o600)
+
+    def test_automatic_names_preserve_previous_backups(self):
+        del os.environ["UNFBACKUP_DEST_FILENAME"]
+        first = self.dest_dir / "2026.12.18-123456-controller.unf"
+        second = self.dest_dir / "2026.12.18-123456-controller-1.unf"
+        third = self.dest_dir / "2026.12.18-123456-controller-2.unf"
+        with patch("unfbackup.datetime") as clock:
+            clock.now.return_value = datetime(2026, 12, 18, 12, 34, 56)
+            for path, body in ((first, b"first"), (second, b"second"), (third, b"third")):
+                self.assertEqual(self.run_backup(body), (0, f"{path}\n", ""))
+        self.assertEqual(set(self.dest_dir.iterdir()), {self.output, first, second, third})
+        for path, body in ((first, b"first"), (second, b"second"), (third, b"third")):
+            self.assertEqual(path.read_bytes(), body)
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
+    def test_concurrent_automatic_names_preserve_both_backups(self):
+        barrier = Barrier(2, timeout=5)
+        fsync = os.fsync
+
+        def synchronized_fsync(fd):
+            fsync(fd)
+            barrier.wait()
+
+        def download(body):
+            with requests.Session() as session:
+                adapter = session.get_adapter("https://controller.example.com")
+
+                def send(request, **kwargs):
+                    return adapter.build_response(request, response(headers={"Filename": "controller.unf"}, body=body))
+
+                with patch.object(adapter, "send", side_effect=send):
+                    return unfbackup.download_backup(session, "https://controller.example.com/", self.dest_dir, None)
+
+        bodies = (b"first" * unfbackup.CHUNK_SIZE, b"second" * unfbackup.CHUNK_SIZE)
+        with patch("unfbackup.datetime") as clock, patch("unfbackup.os.fsync", side_effect=synchronized_fsync):
+            clock.now.return_value = datetime(2026, 12, 18, 12, 34, 56)
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                paths = list(executor.map(download, bodies))
+
+        self.assertEqual(set(paths), {
+            self.dest_dir / "2026.12.18-123456-controller.unf",
+            self.dest_dir / "2026.12.18-123456-controller-1.unf",
+        })
+        self.assertEqual(set(self.dest_dir.iterdir()), {self.output, *paths})
+        for path, body in zip(paths, bodies):
+            self.assertEqual(path.read_bytes(), body)
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
+    def test_automatic_publication_error_cleans_up_temporary_file(self):
+        del os.environ["UNFBACKUP_DEST_FILENAME"]
+        with patch("unfbackup.os.link", side_effect=OSError(errno.EIO, "I/O error")):
+            status, stdout, stderr = self.run_backup(b"new backup")
+        self.assertEqual((status, stdout), (1, ""))
+        self.assertIn("I/O error", stderr)
+        self.assert_backup(b"previous backup")
 
     def test_empty_download_preserves_previous_backup(self):
         status, stdout, stderr = self.run_backup(b"")
