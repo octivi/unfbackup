@@ -22,6 +22,7 @@ class SchedulerTests(unittest.TestCase):
         env = dict(os.environ, UNFBACKUP_USERNAME="test", UNFBACKUP_PASSWORD="test",
                    UNFBACKUP_CONTROLLER_URL="https://controller.example.invalid")
         env.pop("UNFBACKUP_INTERVAL", None)
+        env.pop("UNFBACKUP_PASSWORD_FILE", None)
         cls.scheduler = cls.render_scheduler(env)
         cls.empty_interval_scheduler = cls.render_scheduler(dict(env, UNFBACKUP_INTERVAL=""))
 
@@ -81,3 +82,24 @@ sleep() {
 
     def test_restart_attempts_are_bounded(self):
         self.assertEqual(self.scheduler["restart"], "on-failure:3")
+
+    def test_password_sources_in_compose(self):
+        env = dict(os.environ, UNFBACKUP_USERNAME="test",
+                   UNFBACKUP_CONTROLLER_URL="https://controller.example.invalid")
+        for password, password_file in (
+            ("test", ""),
+            ("", "/run/secrets/controller_password"),
+            ("", ""),
+            ("test", "/run/secrets/controller_password"),
+        ):
+            with self.subTest(password=password, password_file=password_file):
+                config = subprocess.check_output(
+                    ["docker", "compose", "--env-file", os.devnull, "--profile", "manual",
+                     "config", "--format", "json"],
+                    cwd=Path(__file__).parent,
+                    env=dict(env, UNFBACKUP_PASSWORD=password, UNFBACKUP_PASSWORD_FILE=password_file),
+                    text=True,
+                )
+                for service in json.loads(config)["services"].values():
+                    self.assertEqual(service["environment"]["UNFBACKUP_PASSWORD"], password)
+                    self.assertEqual(service["environment"]["UNFBACKUP_PASSWORD_FILE"], password_file)

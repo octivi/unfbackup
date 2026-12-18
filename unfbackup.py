@@ -42,6 +42,29 @@ def env(name):
     return value
 
 
+def read_password():
+    password = os.environ.get("UNFBACKUP_PASSWORD")
+    password_file = os.environ.get("UNFBACKUP_PASSWORD_FILE")
+    if password and password_file:
+        raise BackupError("set only one of UNFBACKUP_PASSWORD and UNFBACKUP_PASSWORD_FILE")
+    if not password_file:
+        if not password:
+            raise BackupError("missing required environment variable: UNFBACKUP_PASSWORD or UNFBACKUP_PASSWORD_FILE")
+        return password
+
+    try:
+        password = Path(password_file).read_bytes().decode("utf-8")
+    except (OSError, ValueError):
+        raise BackupError("cannot read UNFBACKUP_PASSWORD_FILE as UTF-8") from None
+    if password.endswith("\r\n"):
+        password = password[:-2]
+    else:
+        password = password.removesuffix("\n")
+    if not password:
+        raise BackupError("UNFBACKUP_PASSWORD_FILE is empty")
+    return password
+
+
 def base_url(value):
     error = "UNFBACKUP_CONTROLLER_URL must be an https:// URL with a valid host and optional port"
     if "\\" in value or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value):
@@ -181,7 +204,7 @@ def download_backup(session, controller, dest_dir, configured_filename):
 
 def run_backup():
     username = env("UNFBACKUP_USERNAME")
-    password = env("UNFBACKUP_PASSWORD")
+    password = read_password()
     controller = base_url(env("UNFBACKUP_CONTROLLER_URL"))
     dest_dir = Path(env("UNFBACKUP_DEST_DIR"))
     configured_filename = dest_filename(os.environ.get("UNFBACKUP_DEST_FILENAME", ""))

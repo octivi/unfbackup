@@ -78,6 +78,13 @@ UNFBACKUP_CONTROLLER_URL='https://controller.example.com'
 UNFBACKUP_DEST_DIR='/var/backups/unfbackup'
 ```
 
+Provide exactly one nonempty password source: `UNFBACKUP_PASSWORD` or
+`UNFBACKUP_PASSWORD_FILE`. The latter specifies a readable UTF-8 file containing the password.
+One trailing LF or CRLF line ending is removed, with all other characters (including spaces)
+preserved. Missing credentials, conflicting settings and unreadable or empty password files
+cause an error before contacting the controller. Keep password files accessible only to the
+account that needs them.
+
 Optional variables:
 
 ```sh
@@ -225,6 +232,30 @@ services:
   scheduler: *custom-ca
 ```
 
+To use [Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/), remove
+`UNFBACKUP_PASSWORD` from `.env` and your shell environment. Store the password in a file
+outside the source checkout, for example `../unfbackup-password`, with mode `0600` and ownership
+matching the container's runtime UID/GID. Add the following to `compose.override.yml`
+(merge the service settings if you also use a custom CA).
+
+```yaml
+secrets:
+  controller_password:
+    file: ../unfbackup-password
+
+services:
+  unfbackup: &password-secret
+    environment:
+      UNFBACKUP_PASSWORD_FILE: /run/secrets/controller_password
+    secrets:
+      - controller_password
+  scheduler: *password-secret
+```
+
+Compose mounts the secret file read-only for both services. The Python client validates the
+password source at the start of each backup attempt. If setting `UNFBACKUP_PASSWORD_FILE`
+directly in `.env`, use the path inside the container and make the file available there.
+
 The scheduler service runs the same one-shot backup command in a small loop. `UNFBACKUP_INTERVAL`
 defaults to `1d` when unset or empty and must be a positive integer in seconds, optionally followed by `s`
 (seconds), `m` (minutes), `h` (hours), or `d` (days), for example `30m` or `2h`.
@@ -286,6 +317,21 @@ UNFBACKUP_DEST_DIR=/var/backups/unfbackup
 # REQUESTS_CA_BUNDLE=/path/to/controller-ca.pem
 # UNFBACKUP_ALLOW_INSECURE_TLS=1
 ```
+
+To use [systemd credentials](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#LoadCredential=ID%5B:PATH%5D),
+remove `UNFBACKUP_PASSWORD` and any `UNFBACKUP_PASSWORD_FILE` setting from
+`/opt/unfbackup/.env`. Store the password in `/opt/unfbackup/password` owned by `root:root`
+with mode `0600`. Run `sudo systemctl edit unfbackup.service` and add:
+
+```ini
+[Service]
+LoadCredential=controller_password:/opt/unfbackup/password
+Environment=UNFBACKUP_PASSWORD_FILE=%d/controller_password
+```
+
+systemd loads the credential into a read-only directory accessible to the service user.
+The `%d` specifier resolves to that directory. Run `sudo systemctl daemon-reload` after
+editing the unit.
 
 Enable the timer:
 
