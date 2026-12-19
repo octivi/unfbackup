@@ -66,6 +66,12 @@ class ReleaseTagTests(unittest.TestCase):
             timeout=30,
         ).strip()
 
+    def git_bytes(self, *args):
+        return subprocess.check_output(
+            ["git", *args], cwd=self.repo, env=self.env, stderr=subprocess.PIPE,
+            timeout=30,
+        )
+
     def release(self, *args):
         return subprocess.run(
             ["./scripts/release", *args], cwd=self.repo, env=self.env,
@@ -100,6 +106,10 @@ class ReleaseTagTests(unittest.TestCase):
 
     def test_check_tag(self):
         before = self.repository_state()
+        result = self.release("--help")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("push main and its annotated tag", result.stdout)
+        self.assertEqual(self.release("--help", "v1.2.3").returncode, 2)
         for tag in ("v0.0.0", "v1.2.3", "v10.20.30"):
             with self.subTest(tag=tag):
                 result = self.release("--check-tag", tag)
@@ -146,8 +156,14 @@ class ReleaseTagTests(unittest.TestCase):
             "empty list marker with comment": heading + "- <!-- TODO -->\n",
             "notes in next section": heading + self.previous_entry.replace("## ", "##\t"),
         })
-        # A pending staged entry must survive a failed release as well.
-        self.git("add", "CHANGELOG.md")
+        # Exercise the full release once per validation failure with unstaged notes.
+        full_release_cases = {
+            "missing file": "must be a regular file",
+            "duplicate entry": "exactly one entry",
+            "wrong first entry": "must start with",
+            "invalid calendar date": "Invalid release date",
+            "only comment": "has no release notes",
+        }
         for case, entry in cases.items():
             with self.subTest(case=case):
                 if entry is None:
@@ -155,10 +171,15 @@ class ReleaseTagTests(unittest.TestCase):
                 else:
                     self.changelog.write_text("# Changelog\n\n" + entry)
                 before = self.repository_state()
-                for args in (("--check-changelog", "v1.2.3"), ("v1.2.3",)):
+                options = [("--check-changelog", "v1.2.3")]
+                if case in full_release_cases:
+                    options.append(("v1.2.3",))
+                for args in options:
                     result = self.release(*args)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("CHANGELOG.md", result.stderr)
+                    if len(args) == 1:
+                        self.assertIn(full_release_cases[case], result.stderr)
                     self.assertEqual(result.stdout, "")
                     self.assertEqual(self.repository_state(), before)
                     self.assertEqual(self.readme.read_text(), self.readme_before)
@@ -193,7 +214,7 @@ class ReleaseTagTests(unittest.TestCase):
     def assert_release_refused_without_changes(self, *messages):
         before = self.repository_state()
         head = self.git("rev-parse", "HEAD")
-        staged = self.git("show", ":CHANGELOG.md")
+        staged = self.git_bytes("show", ":CHANGELOG.md")
         working = self.changelog.read_bytes()
         readme = self.readme.read_bytes()
         result = self.release("v1.2.3")
@@ -203,7 +224,7 @@ class ReleaseTagTests(unittest.TestCase):
             self.assertIn(message, result.stderr)
         self.assertEqual(self.repository_state(), before)
         self.assertEqual(self.git("rev-parse", "HEAD"), head)
-        self.assertEqual(self.git("show", ":CHANGELOG.md"), staged)
+        self.assertEqual(self.git_bytes("show", ":CHANGELOG.md"), staged)
         self.assertEqual(self.changelog.read_bytes(), working)
         self.assertEqual(self.readme.read_bytes(), readme)
         self.assertFalse((self.repo / ".git/unfbackup-release.lock").exists())
@@ -223,6 +244,9 @@ class ReleaseTagTests(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "HEAD^"), head)
 
     def test_partially_staged_changelog_is_rejected(self):
+        # The working tree may match HEAD while staged notes differ from both.
+        self.git("add", "CHANGELOG.md")
+        self.git("commit", "-m", "Prepare release notes")
         self.reject_partially_staged_changelog_and_retry()
 
     def test_partially_staged_changelog_after_rejected_commit(self):
@@ -236,30 +260,25 @@ class ReleaseTagTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.git("rev-parse", "HEAD"), head)
         self.assertEqual(self.readme.read_text(), self.readme_after)
+        self.assertIn("Commit failed. Resolve the Git error and rerun release v1.2.3 to retry.", result.stderr)
         hook.unlink()
         self.reject_partially_staged_changelog_and_retry()
 
-    def test_git_diff_failures_leave_repositories_unchanged(self):
+    def test_git_status_failure_leaves_repositories_unchanged(self):
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
         git_wrapper = bin_dir / "git"
         git_wrapper.write_text(
             '#!/bin/sh\n'
-            'if [ "$*" = "$FAIL_DIFF_ARGS" ]; then exit 128; fi\n'
+            'if [ "$*" = "status --porcelain=v1 -- CHANGELOG.md" ]; then exit 128; fi\n'
             'exec "$REAL_GIT" "$@"\n'
         )
         git_wrapper.chmod(0o755)
         self.env["REAL_GIT"] = shutil.which("git")
         self.env["PATH"] = str(bin_dir) + os.pathsep + self.env["PATH"]
-        for layer, args in (
-            ("staged", "diff --cached --quiet -- CHANGELOG.md"),
-            ("unstaged", "diff --quiet -- CHANGELOG.md"),
-        ):
-            with self.subTest(layer=layer):
-                self.env["FAIL_DIFF_ARGS"] = args
-                self.assert_release_refused_without_changes(
-                    f"Cannot check {layer} changes to CHANGELOG.md (Git exit 128)",
-                )
+        self.assert_release_refused_without_changes(
+            "Cannot check changes to CHANGELOG.md (Git exit 128)",
+        )
 
     def test_unrelated_readme_edits_are_rejected(self):
         edited_readme = self.readme_before + "\nUnrelated changes.\n"
@@ -302,6 +321,7 @@ class ReleaseTagTests(unittest.TestCase):
                 result = self.release("v1.2.3")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("changes outside CHANGELOG.md", result.stderr)
+                self.assertIn(str(changed.relative_to(self.repo)), result.stderr)
                 self.assertEqual(self.repository_state(), before)
                 self.assertEqual(changed.read_bytes(), contents)
                 if case == "untracked":
@@ -348,6 +368,20 @@ class ReleaseTagTests(unittest.TestCase):
         self.git("commit", "-m", "Prepare release notes")
         self.git("tag", "-a", "-m", "Unrelated", "v1.2.3")
         self.assert_release_refused_without_changes("chore: release v1.2.3")
+
+    def test_retry_after_failed_tag(self):
+        self.git("config", "tag.gpgSign", "true")
+        self.git("config", "gpg.program", "false")
+        remote_before = self.git("ls-remote", "origin")
+        result = self.release("v1.2.3")
+        self.assertNotEqual(result.returncode, 0)
+        commit = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.git("log", "-1", "--format=%s"), "chore: release v1.2.3")
+        self.assertEqual(self.git("ls-remote", "origin"), remote_before)
+        self.git("config", "--unset", "tag.gpgSign")
+        self.git("config", "--unset", "gpg.program")
+        self.release_and_check_publication()
+        self.assertEqual(self.git("rev-parse", "HEAD"), commit)
 
     def test_retry_after_rejected_push(self):
         remote_before = self.git("ls-remote", "origin")
