@@ -21,12 +21,9 @@ The script has been tested on CloudKey Gen 2 with:
 
 ## Quick Start
 
-The Python script supports Python 3.11 and newer stable Python 3 releases through the version
-pinned in `mise.toml`. CI tests the oldest supported minor version and the pinned version used
-by the Docker image.
-
-The configured UniFi OS user must have the `Super Admin` role. Accounts with lower privileges cannot
-create and download the controller backup.
+You need a Unix-like system with Python 3.11 or newer, virtual environment support, and a UniFi OS
+account with the `Super Admin` role to create and download backups. The download commands use
+`curl`, `sha256sum` and `tar`.
 
 Download the release archive, verify its checksum and extract it. If you already have a source
 checkout, continue with the virtual environment setup below.
@@ -47,7 +44,7 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
 
-Create the destination directory and run one backup:
+Create the destination directory and run one backup with your controller details.
 
 ```sh
 mkdir -p backup
@@ -59,50 +56,46 @@ UNFBACKUP_DEST_DIR="$PWD/backup" \
 .venv/bin/python unfbackup.py
 ```
 
-`UNFBACKUP_CONTROLLER_URL` must be an `https://` URL with a host and an optional port (1–65535).
-IPv6 addresses must be enclosed in brackets, for example `https://[2001:db8::1]:8443`.
-Credentials, query strings, and fragments are forbidden in the URL. Use the separate username and
-password variables for authentication. A reverse proxy path prefix is supported. For example,
-`https://controller.example.com/unifi` sends the login request to `/unifi/api/auth/login`, with
-download and logout under the same prefix. The trailing slash is optional.
-The destination directory must already exist.
-Backup filenames come from the controller's `Filename` header and are saved with a
-`YYYY.MM.DD-HHMMSS-` prefix unless `UNFBACKUP_DEST_FILENAME` is set. If an automatic name is
-already taken, a numeric suffix (for example `-1` before `.unf`) is added or incremented until
-the backup can be published atomically without overwriting an existing file.
+On success, the script prints the saved backup path, for example
+`/home/user/unfbackup/backup/2026.12.19-120000-controller.unf`. For password files, custom
+certificates and other settings, see [Configuration](#configuration).
 
 ## Configuration
 
-Required variables:
+Set the following environment variables.
 
-```sh
-UNFBACKUP_USERNAME='user'
-UNFBACKUP_PASSWORD='secret'
-UNFBACKUP_CONTROLLER_URL='https://controller.example.com'
-UNFBACKUP_DEST_DIR='/var/backups/unfbackup'
-```
+- `UNFBACKUP_USERNAME` and exactly one nonempty password source (`UNFBACKUP_PASSWORD` or
+  `UNFBACKUP_PASSWORD_FILE`).
+- `UNFBACKUP_CONTROLLER_URL`, an `https://` URL with a host and optional port (1–65535).
+- `UNFBACKUP_DEST_DIR`, an existing, writable backup directory.
 
-Provide exactly one nonempty password source: `UNFBACKUP_PASSWORD` or
-`UNFBACKUP_PASSWORD_FILE`. The latter specifies a readable UTF-8 file containing the password.
-One trailing LF or CRLF line ending is removed, with all other characters (including spaces)
-preserved. Missing credentials, conflicting settings and unreadable or empty password files
-cause an error before contacting the controller. Keep password files accessible only to the
-account that needs them.
+Enclose IPv6 addresses in brackets, for example `https://[2001:db8::1]:8443`. Credentials, query
+strings and fragments are forbidden in the controller URL. A reverse proxy path prefix is supported.
+For example, `https://controller.example.com/unifi` sends the login request to
+`/unifi/api/auth/login`, with download and logout under the same prefix. The trailing slash is
+optional.
 
-Optional variables:
+`UNFBACKUP_PASSWORD_FILE` specifies a readable UTF-8 file containing the password. One trailing LF
+or CRLF line ending is removed, with all other characters (including spaces) preserved. Missing
+credentials, conflicting settings and unreadable or empty password files cause an error before
+contacting the controller. Keep password files accessible only to the account that needs them.
 
-```sh
-# UNFBACKUP_DEST_FILENAME='unifi-backup.unf'
-# REQUESTS_CA_BUNDLE='/path/to/controller-ca.pem'
-# UNFBACKUP_ALLOW_INSECURE_TLS='1'
-```
+The destination depends on how you run the script.
 
-Set `UNFBACKUP_DEST_FILENAME` to store the backup under a fixed file name inside
-`UNFBACKUP_DEST_DIR`. The value must be a single filename component. With a fixed filename,
-the controller's `Filename` header is ignored. An unset or empty value selects timestamped
-naming and requires a usable basename from the controller's `Filename` header. The filename
-used must contain non-whitespace characters, exclude control characters and line breaks, and
-cannot be `.` or `..`.
+| Setting or path        | Meaning                                                                                 |
+| ---------------------- | --------------------------------------------------------------------------------------- |
+| `UNFBACKUP_DEST_DIR`    | Python's backup directory, for example `$PWD/backup` for a direct run.                   |
+| `UNFBACKUP_OUTPUT_DIR`  | Host directory mounted by Docker Compose (default `./backup`).                          |
+| `/backup`              | Container destination. Use `UNFBACKUP_DEST_DIR=/backup`; Compose sets it automatically. |
+
+### Backup files
+
+When `UNFBACKUP_DEST_FILENAME` is unset or empty, backups use the basename from the controller's
+`Filename` header with a `YYYY.MM.DD-HHMMSS-` prefix. If the name is already taken, a numeric suffix
+(for example `-1` before `.unf`) is added or incremented. To use a fixed filename, set
+`UNFBACKUP_DEST_FILENAME` to a single filename component (for example `unifi-backup.unf`). The
+controller's `Filename` header is then ignored. The filename used must contain non-whitespace
+characters, exclude control characters and line breaks, and cannot be `.` or `..`.
 
 Backup files have owner-only permissions. A download must return HTTP 200 without a Content-Range
 header, contain nonempty data, and have no HTML or JSON media type.
@@ -115,12 +108,13 @@ runs, so the destination filesystem must support hard links. Binary responses wi
 length are supported.
 These checks cannot establish the validity or restorability of the backup archive itself.
 
-HTTP requests use a 10-second connection timeout and a 60-second read inactivity timeout.
-A separate 9-minute elapsed-time limit covers login and backup download, even while data keeps
-arriving. If login succeeded, logout is attempted with its own 60-second elapsed-time limit.
-The combined budget is 10 minutes, with cleanup on timeout. An interrupted download preserves
-any existing backup and removes its temporary file. The elapsed-time limits use Unix signals
-and require running the Python script on a Unix-like system.
+HTTP requests use a 10-second connection timeout and a 60-second read inactivity timeout. A separate
+9-minute elapsed-time limit covers login and backup download, even while data keeps arriving. If
+login succeeded, logout is attempted with its own 60-second elapsed-time limit. The combined budget
+is 10 minutes, with cleanup on timeout. An interrupted download preserves any existing backup and
+removes its temporary file. The elapsed-time limits use Unix signals.
+
+### TLS certificates
 
 TLS certificate verification is enabled by default. For a controller using a private CA or a
 self-signed certificate, set `REQUESTS_CA_BUNDLE` to the path of a readable PEM file containing the
@@ -133,7 +127,10 @@ Set `UNFBACKUP_ALLOW_INSECURE_TLS` to `1`, `true`, or `yes` to disable TLS certi
 This lowers connection security and emits a warning on stderr once per run. Combining this option
 with a nonempty `REQUESTS_CA_BUNDLE` or `CURL_CA_BUNDLE` causes a configuration error.
 
-You can load variables from `.env` for a single local run:
+### Using an environment file
+
+You can edit a copy of `.env.example` and load its settings from `.env` for a single local run. Set
+`UNFBACKUP_DEST_DIR` to your existing backup directory.
 
 ```sh
 (set -a; . ./.env; set +a; .venv/bin/python unfbackup.py)
@@ -188,42 +185,55 @@ readable by the container user.
 
 ## Docker Compose
 
-Create a `.env` file:
+From a source checkout or extracted archive on Linux, prepare `.env` with your local UID/GID. This
+initializes the file only on the first run.
 
 ```sh
-cp .env.example .env
+if [ ! -e .env ]; then
+  (
+    umask 077
+    cp .env.example .env &&
+      printf 'UNFBACKUP_UID=%s\nUNFBACKUP_GID=%s\n' "$(id -u)" "$(id -g)" >> .env
+  )
+fi
 ```
 
-Set the controller credentials in `.env`. For Compose, backups are written to `UNFBACKUP_OUTPUT_DIR`
-on the host and mounted as `/backup` inside the container.
+Edit `.env` to set the controller URL and credentials. Compose uses `UNFBACKUP_UID` and
+`UNFBACKUP_GID` both when building and running the image (default `10001:10001`). If you already
+have a `.env`, set or update these values to match `id -u` and `id -g` if you want to run as your
+local user. Use numeric values, since Compose does not evaluate command substitutions in `.env`.
 
-If you use a bind-mounted host directory, make sure it is writable by the container's runtime
-UID/GID. Setting ownership for `/backup` in the Dockerfile only affects the image directory; a bind
-mount replaces it with the host directory at runtime.
-
-The easiest option is to run the container with your local UID/GID and create the backup directory
-as your user. Compose uses these IDs both when building the local image and when running the
-container. Use numeric values in `.env`; command substitutions such as `$(id -u)` are not
-evaluated inside `.env` files.
+Create the host directory specified by `UNFBACKUP_OUTPUT_DIR`, `./backup` by default, before
+building and running. The bind mount must be writable by the runtime UID/GID, regardless of the
+ownership of `/backup` in the image.
 
 ```sh
 mkdir -p backup
-printf 'UNFBACKUP_UID=%s\nUNFBACKUP_GID=%s\n' "$(id -u)" "$(id -g)" >> .env
 docker compose build
-```
-
-Run one backup:
-
-```sh
 docker compose run --rm unfbackup
 ```
 
-Run on a fixed interval as a Compose service:
+### Scheduler
+
+Run the same one-shot backup command repeatedly with the scheduler service.
 
 ```sh
 docker compose up -d scheduler
 docker compose logs -f scheduler
 ```
+
+`UNFBACKUP_INTERVAL` defaults to `1d` when unset or empty and must be a positive integer in seconds,
+optionally followed by `s` (seconds), `m` (minutes), `h` (hours), or `d` (days), for example `30m`
+or `2h`. The first backup starts immediately. The interval starts after each attempt finishes,
+including failed backups. An invalid interval exits with status `2` before contacting the
+controller. The scheduler uses `on-failure:3`, allowing at most three automatic restart attempts
+after an exit with an error. After correcting `.env`, run `docker compose up -d scheduler` again.
+The scheduler also needs to be started explicitly after a Docker daemon restart.
+
+On hosts with systemd or cron, you can also schedule `docker compose run --rm unfbackup` for
+one-shot backups.
+
+### Custom CA
 
 To use a custom CA in Compose, place the PEM file at `./controller-ca.pem` and create
 `compose.override.yml` alongside `compose.yml` with the following content. Compose loads this
@@ -238,6 +248,8 @@ services:
       - ./controller-ca.pem:/etc/unfbackup-ca.pem:ro
   scheduler: *custom-ca
 ```
+
+### Secrets
 
 To use [Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/), remove
 `UNFBACKUP_PASSWORD` from `.env` and your shell environment. Store the password in a file
@@ -263,34 +275,13 @@ Compose mounts the secret file read-only for both services. The Python client va
 password source at the start of each backup attempt. If setting `UNFBACKUP_PASSWORD_FILE`
 directly in `.env`, use the path inside the container and make the file available there.
 
-The scheduler service runs the same one-shot backup command in a small loop. `UNFBACKUP_INTERVAL`
-defaults to `1d` when unset or empty and must be a positive integer in seconds, optionally followed by `s`
-(seconds), `m` (minutes), `h` (hours), or `d` (days), for example `30m` or `2h`.
-The first backup starts immediately. The interval starts after each attempt finishes, including
-failed backups. An invalid interval exits with status `2` before contacting the controller.
-The scheduler uses `on-failure:3`, allowing at most three automatic restart attempts after an exit
-with an error. After correcting `.env`, run `docker compose up -d scheduler` again. The scheduler
-also needs to be started explicitly after a Docker daemon restart.
-
-For production systems where you already have host-level systemd,
-the cleaner option is usually to keep scheduling in a systemd timer or host cron and call
-`docker compose run --rm unfbackup`. That keeps the application container one-shot and avoids
-embedding a cron daemon inside it.
-
 ## systemd
 
-The service has a 11-minute startup timeout, leaving time for cleanup after the script's
-10-minute operation budget.
+The service has an 11-minute startup timeout, leaving time for cleanup after the script's 10-minute
+operation budget.
 
-The shipped unit files are ready to use with these fixed paths:
-
-- script: `/opt/unfbackup/unfbackup.py`
-- virtualenv: `/opt/unfbackup/.venv`
-- env file: `/opt/unfbackup/.env`
-- service user: `unfbackup`
-- backup directory: `/var/backups/unfbackup`
-
-From a source checkout or extracted release package, install for systemd-based hosts:
+From a source checkout or extracted release package, use the following commands to install the
+application and the ready-to-use systemd units at their configured paths.
 
 ```sh
 id -u unfbackup >/dev/null 2>&1 || sudo useradd --system --home-dir /opt/unfbackup --shell /usr/sbin/nologin unfbackup
@@ -308,22 +299,16 @@ sudo install -m 0644 systemd/unfbackup.timer /etc/systemd/system/unfbackup.timer
 sudo systemctl daemon-reload
 ```
 
-The installation directory, script, virtual environment and configuration are owned by root.
-The service account owns the backup directory (mode `0700`). systemd reads the
+The installation directory `/opt/unfbackup`, script, virtual environment and configuration are owned
+by root. The `unfbackup` service user owns the backup directory (mode `0700`). systemd reads the
 root-only configuration file (mode `0600`) and passes its variables to the service. Repeat the
 installation commands to update the application while preserving the existing configuration.
 
-Edit `/opt/unfbackup/.env` using `sudoedit /opt/unfbackup/.env`:
+Run `sudoedit /opt/unfbackup/.env` to set the controller URL and credentials. Keep
+`UNFBACKUP_DEST_DIR=/var/backups/unfbackup` to match the service's writable directory. See
+[Configuration](#configuration) for optional settings.
 
-```sh
-UNFBACKUP_USERNAME=user
-UNFBACKUP_PASSWORD=secret
-UNFBACKUP_CONTROLLER_URL=https://controller.example.com
-UNFBACKUP_DEST_DIR=/var/backups/unfbackup
-# UNFBACKUP_DEST_FILENAME=unifi-backup.unf
-# REQUESTS_CA_BUNDLE=/path/to/controller-ca.pem
-# UNFBACKUP_ALLOW_INSECURE_TLS=1
-```
+### systemd credentials
 
 To use [systemd credentials](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#LoadCredential=ID%5B:PATH%5D),
 remove `UNFBACKUP_PASSWORD` and any `UNFBACKUP_PASSWORD_FILE` setting from
@@ -340,21 +325,20 @@ systemd loads the credential into a read-only directory accessible to the servic
 The `%d` specifier resolves to that directory. Run `sudo systemctl daemon-reload` after
 editing the unit.
 
-Enable the timer:
+### Run backups
 
-```sh
-sudo systemctl enable --now unfbackup.timer
-```
-
-Run once manually:
+Run once manually and check the service log.
 
 ```sh
 sudo systemctl start unfbackup.service
 sudo journalctl -u unfbackup.service
 ```
 
-The difference from an example template is that these unit files contain real installation paths.
-They can be copied directly to `/etc/systemd/system/` when the files are installed as shown above.
+Enable the timer for automatic backups.
+
+```sh
+sudo systemctl enable --now unfbackup.timer
+```
 
 ## Controller API Details
 
@@ -367,6 +351,10 @@ The script uses fixed UniFi OS controller paths:
 - logout CSRF: `X-CSRF-Token` returned by login and sent to the logout request
 
 ## Dependency updates
+
+The Python script supports Python 3.11 and newer stable Python 3 releases through the version
+pinned in `mise.toml`. CI tests the oldest supported minor version and the pinned version used
+by the Docker image.
 
 Runtime packages (including transitive dependencies) are pinned in `requirements.txt`.
 Dependabot checks those packages, GitHub Actions and the Docker base image digest weekly.
@@ -388,23 +376,29 @@ at the end of the changelog.
 [1.3.0]: https://github.com/octivi/unfbackup/releases/tag/v1.3.0
 ```
 
-Commit or set aside changes to other files, then run the release script with the tag you want to
-publish.
+Validate the new changelog entry before preparing the release.
+
+```bash
+./scripts/release --check-changelog v1.3.0
+```
+
+This checks the tag format and whether the changelog starts with a unique, dated release entry
+matching the requested tag and containing release notes. You can run this check with pending
+working-tree changes. The full release also checks the branch and working tree. Commit or set aside
+changes to other files before publishing.
 
 ```bash
 ./scripts/release v1.3.0
 ```
 
-The script first checks that the changelog starts with a unique, dated release entry matching the
-requested tag and containing release notes. Use `./scripts/release --check-changelog v1.3.0` to
-validate the entry independently. The script updates the release tags in the README examples and
-records them together with any pending changelog changes in a single release commit,
-`chore: release v1.3.0`. It creates an annotated tag on that commit and pushes `main` and the tag to
-`origin` atomically. If committing, tagging or pushing fails, resolve the Git error and rerun the
-same command. The script accepts pending generated README updates for that tag and reuses an
-existing release commit or annotated tag when possible. A retry with an existing tag requires a
-clean working tree, an annotated tag pointing to the current commit on `main`, the release commit
-subject shown above, and README release examples already updated to the requested tag.
+The script updates the release tags in the README examples and records them together with any
+pending changelog changes in a single release commit, `chore: release v1.3.0`. It creates an
+annotated tag on that commit and pushes `main` and the tag to `origin` atomically. If committing,
+tagging or pushing fails, resolve the Git error and rerun the same command. The script accepts
+pending generated README updates for that tag and reuses an existing release commit or annotated tag
+when possible. A retry with an existing tag requires a clean working tree, an annotated tag pointing
+to the current commit on `main`, the release commit subject shown above, and README release examples
+already updated to the requested tag.
 
 The tag push starts the [Release workflow](.github/workflows/release.yml). It runs the
 [Tests workflow](.github/workflows/tests.yml) on the tagged commit and checks the tag and changelog
