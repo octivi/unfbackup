@@ -64,6 +64,7 @@ jobs:
 
       - name: Append installation instructions to release notes
         run: |
+          # Keep the download variables literal for the reader's shell.
           cat <<'EOF' >> release-notes.md
 
           ## Install
@@ -71,10 +72,12 @@ jobs:
           Download and verify the release archive, then extract it.
 
           ```bash
-          curl -fsSLO "https://github.com/${{ github.event.repository.owner.login }}/${{ github.event.repository.name }}/releases/download/${{ github.ref_name }}/unfbackup-${{ github.ref_name }}.tar.gz" \
-            && curl -fsSLO "https://github.com/${{ github.event.repository.owner.login }}/${{ github.event.repository.name }}/releases/download/${{ github.ref_name }}/unfbackup-${{ github.ref_name }}.tar.gz.sha256" \
-            && sha256sum -c "unfbackup-${{ github.ref_name }}.tar.gz.sha256" \
-            && tar -xzf "unfbackup-${{ github.ref_name }}.tar.gz"
+          release_url="https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}"
+          archive="unfbackup-${{ github.ref_name }}.tar.gz"
+          curl -fsSLO "${release_url}/${archive}" \
+            && curl -fsSLO "${release_url}/${archive}.sha256" \
+            && sha256sum -c "${archive}.sha256" \
+            && tar -xzf "${archive}"
           ```
 
           The packaged README has setup instructions for each environment.
@@ -167,28 +170,26 @@ jobs:
 
       - name: Prepare release artifacts
         run: |
-          tag="${GITHUB_REF_NAME}"
-          package="unfbackup-${tag}"
+          package="unfbackup-${GITHUB_REF_NAME}"
+          package_dir="dist/package/${package}"
 
-          mkdir -p "dist/package/${package}/systemd" dist/release
+          # Create the versioned package tree and the directory for published assets.
+          mkdir -p "${package_dir}/systemd" dist/release
 
-          install -m 0755 unfbackup.py "dist/package/${package}/unfbackup.py"
-          install -m 0644 requirements.txt "dist/package/${package}/requirements.txt"
-          install -m 0644 .env.example "dist/package/${package}/.env.example"
-          install -m 0644 .dockerignore "dist/package/${package}/.dockerignore"
-          install -m 0644 Dockerfile "dist/package/${package}/Dockerfile"
-          install -m 0644 compose.yml "dist/package/${package}/compose.yml"
-          install -m 0644 README.md "dist/package/${package}/README.md"
-          install -m 0644 LICENSE "dist/package/${package}/LICENSE"
-          install -m 0644 SECURITY.md "dist/package/${package}/SECURITY.md"
-          install -m 0644 systemd/unfbackup.service "dist/package/${package}/systemd/unfbackup.service"
-          install -m 0644 systemd/unfbackup.timer "dist/package/${package}/systemd/unfbackup.timer"
+          # Make the entry point executable and install the listed data files with mode 0644.
+          install -m 0755 unfbackup.py "${package_dir}/"
+          install -m 0644 requirements.txt .env.example .dockerignore Dockerfile compose.yml \
+            README.md LICENSE SECURITY.md "${package_dir}/"
+          install -m 0644 systemd/unfbackup.service systemd/unfbackup.timer "${package_dir}/systemd/"
 
+          # Provide the standalone executable alongside the archive.
           install -m 0755 unfbackup.py dist/release/unfbackup.py
+          # Archive the prepared package with its versioned top-level directory.
           tar -C dist/package -czf "dist/release/${package}.tar.gz" "${package}"
 
       - name: Generate SHA256 checksums
         run: |
+          # Record checksums with filenames relative to the release directory.
           cd dist/release
           sha256sum unfbackup.py > unfbackup.py.sha256
           sha256sum "unfbackup-${GITHUB_REF_NAME}.tar.gz" > "unfbackup-${GITHUB_REF_NAME}.tar.gz.sha256"

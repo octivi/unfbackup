@@ -45,10 +45,16 @@ jobs:
 
       - name: Synchronize Python base image
         run: |
+          # Read the Python version pinned by mise.
           version=$(sed -n 's/^python = "\(.*\)"$/\1/p' mise.toml)
           test -n "$version"
           if ! grep -Fq "FROM python:${version}-slim@sha256:" Dockerfile; then
-            digest=$(curl -fsSL --retry 3 "https://hub.docker.com/v2/repositories/library/python/tags/${version}-slim" | jq -er '.digest | select(test("^sha256:[a-f0-9]{64}$"))')
+            # Fetch and validate the tag's SHA256 digest from Docker Hub.
+            digest=$(
+              curl -fsSL --retry 3 "https://hub.docker.com/v2/repositories/library/python/tags/${version}-slim" |
+                jq -er '.digest | select(test("^sha256:[a-f0-9]{64}$"))'
+            )
+            # Update the base image tag and digest together.
             sed -i "s|^FROM python:.*$|FROM python:${version}-slim@${digest}|" Dockerfile
           fi
         shell: bash
