@@ -47,12 +47,23 @@ done
 shellcheck --version
 echo
 
+# Select scripts, including extensionless files, by their first-line shebang or
+# a ShellCheck directive in the opening comments. Prune .git and .venv, and
+# keep filenames NUL-delimited through sorting and ShellCheck.
 find "${paths[@]}" \
   -type d \( -name .git -o -name .venv \) -prune -o \
   -type f -exec awk '
-    FNR == 1 &&
-    /^#![[:blank:]]*([^[:blank:]]*\/)?(env[[:blank:]]+(-S[[:blank:]]+)?([^[:blank:]]*\/)?)?(sh|bash|dash|ksh|ash|busybox[[:blank:]]+sh)([[:space:]]|$)/ ||
-    /^[[:blank:]]*#[[:blank:]]*shellcheck[[:blank:]]+shell=/ {
+    BEGIN {
+      optional_path = "([^[:blank:]]*/)?"
+      optional_env = "(env[[:blank:]]+(-S[[:blank:]]+)?" optional_path ")?"
+      interpreter = "(sh|bash|dash|ksh|ash|busybox[[:blank:]]+sh)"
+      shebang = "^#![[:blank:]]*" optional_path optional_env interpreter "([[:space:]]|$)"
+    }
+    {
+      has_shebang = FNR == 1 && $0 ~ shebang
+      has_directive = /^[[:blank:]]*#[[:blank:]]*shellcheck[[:blank:]]+shell=/
+    }
+    has_shebang || has_directive {
       printf "%s%c", FILENAME, 0
       nextfile
     }
