@@ -9,6 +9,7 @@
 import gzip
 import os
 import re
+import shutil
 import signal
 import sys
 import unicodedata
@@ -203,7 +204,7 @@ def logout(session, controller, csrf_token):
         pass
 
 
-def save_backup(response, output_path, *, replace_existing):
+def copy_backup_data(response, temporary_file):
     encoding = response.headers.get("Content-Encoding", "identity").strip().lower()
     if encoding not in {"identity", "gzip", "x-gzip"}:
         raise BackupError(f"unsupported download Content-Encoding: {encoding}")
@@ -213,36 +214,46 @@ def save_backup(response, output_path, *, replace_existing):
     response.raw.enforce_content_length = True
     response.raw.decode_content = False
     source = gzip.GzipFile(fileobj=response.raw) if encoding != "identity" else nullcontext(response.raw)
+    try:
+        with source as stream:
+            shutil.copyfileobj(stream, temporary_file, length=CHUNK_SIZE)
+    except (EOFError, gzip.BadGzipFile, zlib.error) as error:
+        raise BackupError(f"invalid gzip download response: {error}") from error
+
+
+def publish_backup(temporary_path, output_path, *, replace_existing):
+    if replace_existing:
+        temporary_path.replace(output_path)
+        return output_path
+
+    candidate = output_path
+    counter = 0
+    while True:
+        try:
+            # Publish the complete file atomically, failing if the name is taken.
+            os.link(temporary_path, candidate)
+            return candidate
+        except FileExistsError:
+            counter += 1
+            candidate = output_path.with_name(f"{output_path.stem}-{counter}{output_path.suffix}")
+
+
+def save_backup(response, output_path, *, replace_existing):
     temporary_path = None
     try:
         with NamedTemporaryFile(
             dir=output_path.parent, prefix=".unfbackup-", delete=False
         ) as temporary_file:
             temporary_path = Path(temporary_file.name)
-            with source as stream:
-                for chunk in iter(lambda: stream.read(CHUNK_SIZE), b""):
-                    temporary_file.write(chunk)
+            copy_backup_data(response, temporary_file)
             if temporary_file.tell() == 0:
                 raise BackupError("download response did not include backup data")
             temporary_file.flush()
             os.fsync(temporary_file.fileno())
+        published_path = publish_backup(temporary_path, output_path, replace_existing=replace_existing)
         if replace_existing:
-            temporary_path.replace(output_path)
             temporary_path = None
-            return output_path
-
-        candidate = output_path
-        counter = 0
-        while True:
-            try:
-                # Publish the complete file atomically, failing if the name is taken.
-                os.link(temporary_path, candidate)
-                return candidate
-            except FileExistsError:
-                counter += 1
-                candidate = output_path.with_name(f"{output_path.stem}-{counter}{output_path.suffix}")
-    except (EOFError, gzip.BadGzipFile, zlib.error) as error:
-        raise BackupError(f"invalid gzip download response: {error}") from error
+        return published_path
     finally:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
@@ -261,20 +272,19 @@ def download_backup(session, controller, dest_dir, configured_filename):
         } or media_type.endswith("+json"):
             raise BackupError(f"download response included unexpected Content-Type: {media_type}")
 
-        output_filename = configured_filename
-        if not output_filename:
-            filename = response.headers.get("Filename")
-            if not filename:
-                raise BackupError("download response did not include Filename")
+        if configured_filename:
+            return save_backup(response, dest_dir / configured_filename, replace_existing=True)
 
-            # Preserve an empty or dot basename so it can be rejected as unusable.
-            filename = os.path.basename(filename)
-            if not usable_filename(filename):
-                raise BackupError("download response included an unusable Filename")
-            output_filename = f"{datetime.now():%Y.%m.%d-%H%M%S}-{filename}"
-        output_path = dest_dir / output_filename
+        filename = response.headers.get("Filename")
+        if not filename:
+            raise BackupError("download response did not include Filename")
 
-        return save_backup(response, output_path, replace_existing=bool(configured_filename))
+        # Preserve an empty or dot basename so it can be rejected as unusable.
+        filename = os.path.basename(filename)
+        if not usable_filename(filename):
+            raise BackupError("download response included an unusable Filename")
+        output_path = dest_dir / f"{datetime.now():%Y.%m.%d-%H%M%S}-{filename}"
+        return save_backup(response, output_path, replace_existing=False)
 
 
 def run_backup():

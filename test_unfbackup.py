@@ -522,27 +522,20 @@ class BackupTest(unittest.TestCase):
 
     def test_concurrent_automatic_names_preserve_both_backups(self):
         barrier = Barrier(2, timeout=5)
-        fsync = os.fsync
-
-        def synchronized_fsync(fd):
-            fsync(fd)
-            barrier.wait()
-
-        def download(body):
-            with requests.Session() as session:
-                adapter = session.get_adapter("https://controller.example.com")
-
-                def send(request, **kwargs):
-                    return adapter.build_response(request, response(headers={"Filename": "controller.unf"}, body=body))
-
-                with patch.object(adapter, "send", side_effect=send):
-                    return unfbackup.download_backup(session, "https://controller.example.com/", self.dest_dir, None)
-
+        destination = self.dest_dir / "2026.12.18-123456-controller.unf"
         bodies = (b"first" * unfbackup.CHUNK_SIZE, b"second" * unfbackup.CHUNK_SIZE)
-        with patch("unfbackup.datetime") as clock, patch("unfbackup.os.fsync", side_effect=synchronized_fsync):
-            clock.now.return_value = datetime(2026, 12, 18, 12, 34, 56)
+
+        def publish(source):
+            barrier.wait()
+            return unfbackup.publish_backup(source, destination, replace_existing=False)
+
+        with TemporaryDirectory(dir=self.dest_dir) as directory:
+            sources = (Path(directory) / "first", Path(directory) / "second")
+            for source, body in zip(sources, bodies):
+                source.write_bytes(body)
+                source.chmod(0o600)
             with ThreadPoolExecutor(max_workers=2) as executor:
-                paths = list(executor.map(download, bodies))
+                paths = list(executor.map(publish, sources))
 
         self.assertEqual(set(paths), {
             self.dest_dir / "2026.12.18-123456-controller.unf",
@@ -552,6 +545,7 @@ class BackupTest(unittest.TestCase):
         for path, body in zip(paths, bodies):
             self.assertEqual(path.read_bytes(), body)
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(self.output.read_bytes(), b"previous backup")
 
     def test_automatic_publication_error_cleans_up_temporary_file(self):
         del os.environ["UNFBACKUP_DEST_FILENAME"]
@@ -562,10 +556,12 @@ class BackupTest(unittest.TestCase):
         self.assert_backup(b"previous backup")
 
     def test_empty_download_preserves_previous_backup(self):
-        status, stdout, stderr = self.run_backup(b"")
-        self.assertEqual((status, stdout), (1, ""))
-        self.assertIn("did not include backup data", stderr)
-        self.assert_backup(b"previous backup")
+        for encoding, body in (("identity", b""), ("gzip", gzip.compress(b""))):
+            with self.subTest(encoding=encoding):
+                status, stdout, stderr = self.run_backup(body, headers={"Content-Encoding": encoding})
+                self.assertEqual((status, stdout), (1, ""))
+                self.assertIn("did not include backup data", stderr)
+                self.assert_backup(b"previous backup")
 
     def test_truncated_download_preserves_previous_backup(self):
         body = b"x" * (unfbackup.CHUNK_SIZE + 1)
@@ -649,12 +645,13 @@ class BackupTest(unittest.TestCase):
     def test_gzip_download(self):
         body = b"new backup" * unfbackup.CHUNK_SIZE
         encoded = gzip.compress(body)
-        for content_length in (len(encoded), None):
-            with self.subTest(content_length=content_length):
-                self.assertEqual(self.run_backup(encoded, content_length=content_length, headers={
-                    "Filename": "controller.unf", "Content-Encoding": "gzip",
-                }), (0, f"{self.output}\n", ""))
-                self.assert_backup(body)
+        for encoding in ("gzip", "x-gzip"):
+            for content_length in (len(encoded), None):
+                with self.subTest(encoding=encoding, content_length=content_length):
+                    self.assertEqual(self.run_backup(encoded, content_length=content_length, headers={
+                        "Filename": "controller.unf", "Content-Encoding": encoding,
+                    }), (0, f"{self.output}\n", ""))
+                    self.assert_backup(body)
 
     def test_invalid_gzip_preserves_previous_backup(self):
         encoded = gzip.compress(b"new backup" * unfbackup.CHUNK_SIZE)
