@@ -6,21 +6,34 @@
 set -euo pipefail
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
-# Exercise actual filesystem permissions without a read-only container root.
+echo "Checking image permissions" >&2
+fixture=$(mktemp -d)
+trap 'rm -rf -- "${fixture}"' EXIT
+
+# Read the probe on stdin so Python imports the application from its working directory.
+cat > "${fixture}/check_write.py" <<'PY'
+import sys
+from tempfile import NamedTemporaryFile
+
+import unfbackup
+
+with NamedTemporaryFile(dir=sys.argv[1]) as backup:
+    backup.write(b"test backup")
+PY
+
 image=$(docker build --quiet .)
-docker run --rm --network none "${image}" sh -ec '
+# Exercise actual filesystem permissions without a read-only container root.
+docker run --rm -i --network none "${image}" sh -ec '
   test "$(id -u)" = 10001
   test "$(stat -c %u:%g /opt/unfbackup)" = 0:0
   test "$(stat -c %u:%g /opt/unfbackup/unfbackup.py)" = 0:0
   test ! -w /opt/unfbackup
   test ! -w /opt/unfbackup/unfbackup.py
   test -x /opt/unfbackup/unfbackup.py
-  python -c "import unfbackup; from tempfile import NamedTemporaryFile; NamedTemporaryFile(dir=\"/backup\").close()"
-'
+  python - /backup
+' < "${fixture}/check_write.py"
 
-fixture=$(mktemp -d)
-trap 'rm -rf -- "${fixture}"' EXIT
-
+echo "Checking expected login failure" >&2
 # Run the image's default command with dummy credentials and no network access.
 # A closed loopback port must fail at login without reporting a saved backup.
 status=0
@@ -28,27 +41,31 @@ docker run --rm --network none --env-file .env.example \
   -e UNFBACKUP_CONTROLLER_URL=https://127.0.0.1:1 \
   -e UNFBACKUP_DEST_DIR=/backup \
   "${image}" > "${fixture}/stdout" 2> "${fixture}/stderr" || status=$?
-test "${status}" = 1
-test ! -s "${fixture}/stdout"
-cat "${fixture}/stderr"
-grep -q 'api/auth/login failed' "${fixture}/stderr"
+if [[ ${status} -ne 1 || -s "${fixture}/stdout" ]] ||
+  ! grep -q 'api/auth/login failed' "${fixture}/stderr"; then
+  printf 'Unexpected login result (exit status %s)\n' "${status}" >&2
+  cat "${fixture}/stdout" "${fixture}/stderr" >&2
+  exit 1
+fi
 
-# Exercise the documented --user override with a regular host-owned bind mount.
+echo "Checking backup writes as the host user" >&2
 mkdir -m 0755 "${fixture}/backup"
 host_uid=$(id -u)
 host_gid=$(id -g)
-docker run --rm --network none --user "${host_uid}:${host_gid}" \
+# Exercise the documented --user override with a regular host-owned bind mount.
+docker run --rm -i --network none --user "${host_uid}:${host_gid}" \
   --volume "${fixture}/backup:/backup" "${image}" \
-  python -c 'from tempfile import NamedTemporaryFile; NamedTemporaryFile(dir="/backup").close()'
+  python - /backup < "${fixture}/check_write.py"
 rmdir "${fixture}/backup"
 
-# Run the documented installation twice in a disposable container as root.
-# Only systemctl is stubbed, since systemd is not running in this container.
+echo "Checking installation and upgrade" >&2
 cp unfbackup.py requirements.txt .env.example "${fixture}/"
 cp -R systemd "${fixture}/"
+# Extract the installation commands directly from the README's shell block.
 awk '/^id -u unfbackup / { installing = 1 } installing && /^```/ { exit } installing' README.md > "${fixture}/install.sh"
 test -s "${fixture}/install.sh"
 
+# Run the README installation as root, executing sudo commands directly and stubbing systemctl.
 docker run --rm -i --user 0:0 --volume "${fixture}:/source:ro" --workdir /source "${image}" sh -eu <<'SH'
 sudo() { "$@"; }
 systemctl() { test "$1" = daemon-reload; }
@@ -59,7 +76,7 @@ cmp .env.example /opt/unfbackup/.env
 
 printf 'UNFBACKUP_USERNAME=regression-test\nUNFBACKUP_DEST_DIR=/var/backups/unfbackup\n' > /opt/unfbackup/.env
 cp /opt/unfbackup/.env /tmp/expected-env
-# Simulate ownership and mode from the previous installation instructions.
+# Reinstall over the legacy ownership and mode to verify that the edited configuration survives.
 chown unfbackup:unfbackup /opt/unfbackup
 chown root:unfbackup /opt/unfbackup/.env
 chmod 0640 /opt/unfbackup/.env
@@ -76,6 +93,7 @@ set -a
 . /opt/unfbackup/.env
 set +a
 cd /opt/unfbackup
+# Check installed permissions and write access as the service user, opening the probe as root.
 runuser -u unfbackup -- sh -ec '
   test "$UNFBACKUP_USERNAME" = regression-test
   test ! -r .env
@@ -83,6 +101,6 @@ runuser -u unfbackup -- sh -ec '
   test ! -w unfbackup.py
   test ! -w .venv
   test ! -w .venv/bin
-  .venv/bin/python -c "import os, unfbackup; from tempfile import NamedTemporaryFile; NamedTemporaryFile(dir=os.environ[\"UNFBACKUP_DEST_DIR\"]).close()"
-'
+  .venv/bin/python - "$UNFBACKUP_DEST_DIR"
+' < /source/check_write.py
 SH
