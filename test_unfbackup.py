@@ -295,7 +295,7 @@ class BackupTest(unittest.TestCase):
                 self.assertIn("login response did not include X-CSRF-Token", stderr)
                 self.assert_backup(b"previous backup")
 
-    def test_login_response_close_error_attempts_logout(self):
+    def test_login_response_close_error_stops_before_download_and_logout(self):
         close = requests.Response.close
 
         def close_response(response):
@@ -305,8 +305,8 @@ class BackupTest(unittest.TestCase):
 
         with patch.object(requests.Response, "close", autospec=True, side_effect=close_response):
             status, stdout, stderr = self.run_requests(
-                [response(headers={"X-CSRF-Token": "token"}), response()],
-                ["login", "logout"],
+                [response(headers={"X-CSRF-Token": "token"})],
+                ["login"],
             )
         self.assertEqual((status, stdout, stderr), (
             1, "",
@@ -316,7 +316,11 @@ class BackupTest(unittest.TestCase):
 
     def test_unauthorized_requests(self):
         for status_code in (401, 403):
-            for step in ("login", "download", "logout"):
+            for step, method, endpoint in (
+                ("login", "POST", "auth/login"),
+                ("download", "GET", "backup/download"),
+                ("logout", "POST", "auth/logout"),
+            ):
                 with self.subTest(status=status_code, step=step):
                     self.output.write_bytes(b"previous backup")
                     if step == "login":
@@ -327,14 +331,16 @@ class BackupTest(unittest.TestCase):
                         result = self.run_backup(b"new backup", logout_status=status_code)
                     status, stdout, stderr = result
                     self.assertEqual(status, 1)
-                    self.assertIn(str(status_code), stderr)
+                    self.assertIn(
+                        f"{method} https://controller.example.com/api/{endpoint} failed: "
+                        f"unexpected HTTP status {status_code}", stderr,
+                    )
                     if step == "logout":
                         self.assertEqual(stdout, f"{self.output}\n")
                         self.assertIn("but logout failed", stderr)
                         self.assert_backup(b"new backup")
                     else:
                         self.assertEqual(stdout, "")
-                        self.assertIn(f"/api/{'auth/login' if step == 'login' else 'backup/download'} failed", stderr)
                         self.assert_backup(b"previous backup")
 
     def test_login_transport_errors_stop_before_download(self):
@@ -457,6 +463,7 @@ class BackupTest(unittest.TestCase):
                 self.assertEqual((status, stdout), (1, ""))
                 self.assertIn("UNFBACKUP_CONTROLLER_URL must", stderr)
                 self.assertNotIn("Traceback", stderr)
+                self.assertNotIn(value, stderr)
                 self.assertNotIn("url-user", stderr)
                 self.assertNotIn("url-secret", stderr)
                 self.assert_backup(b"previous backup")
@@ -483,6 +490,15 @@ class BackupTest(unittest.TestCase):
                     )
                     self.assertEqual(result, (0, f"{self.output}\n", ""))
                     self.assert_backup(b"new backup")
+
+    def test_base_url_preserves_original_address(self):
+        for controller in (
+            "https://bücher.example",
+            "https://controller.example.com.",
+            "https://controller.example.com/proxy@name",
+        ):
+            with self.subTest(controller=controller):
+                self.assertEqual(unfbackup.base_url(controller + "///"), controller + "/")
 
     def test_saves_and_replaces_backup(self):
         body = b"new backup" * unfbackup.CHUNK_SIZE

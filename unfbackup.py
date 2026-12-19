@@ -19,10 +19,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlsplit
 
 import requests
 from urllib3.exceptions import HTTPError, InsecureRequestWarning
+from urllib3.util import parse_url
 
 
 CONNECT_TIMEOUT = 10
@@ -82,7 +83,7 @@ def base_url(value):
     if "\\" in value or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value):
         raise BackupError(error)
     try:
-        parsed = urlparse(value)
+        parsed = urlsplit(value)
         port = parsed.port
     except ValueError:
         raise BackupError(error) from None
@@ -98,10 +99,8 @@ def base_url(value):
 
     # Validate the authority with the same URL parser used for HTTP requests.
     try:
-        prepared = requests.PreparedRequest()
-        prepared.prepare_url(value, None)
-        host = urlparse(prepared.url).hostname
-    except (requests.RequestException, ValueError):
+        host = parse_url(value).host
+    except ValueError:
         raise BackupError(error) from None
     if not host or (":" not in host and not re.fullmatch(r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.?", host)):
         raise BackupError(error)
@@ -174,7 +173,6 @@ def request(session, method, url, **kwargs):
         with session.request(
             method, url, timeout=(CONNECT_TIMEOUT, READ_TIMEOUT), allow_redirects=False, **kwargs
         ) as response:
-            response.raise_for_status()
             if not 200 <= response.status_code < 300:
                 raise BackupError(f"{method} {url} failed: unexpected HTTP status {response.status_code}")
             yield response
@@ -182,7 +180,6 @@ def request(session, method, url, **kwargs):
         raise BackupError(f"{method} {url} failed: {error}") from error
 
 
-@contextmanager
 def login(session, config):
     with request(
         session,
@@ -193,7 +190,7 @@ def login(session, config):
         csrf_token = response.headers.get("X-CSRF-Token")
         if not csrf_token:
             raise BackupError("login response did not include X-CSRF-Token")
-        yield csrf_token
+        return csrf_token
 
 
 def logout(session, controller, csrf_token):
@@ -292,10 +289,7 @@ def run_backup():
         output_path = None
         try:
             with operation_timeout(BACKUP_TIMEOUT, "backup"):
-                # Keep the token even if closing the login response fails.
-                with login(session, config) as csrf_token:
-                    pass
-
+                csrf_token = login(session, config)
                 output_path = download_backup(session, config.controller, config.dest_dir, config.configured_filename)
                 print(output_path)
         finally:
