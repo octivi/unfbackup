@@ -50,6 +50,7 @@ services:
       - -ec
       - |
         valid_interval=false
+        # Strip one optional unit suffix, then require digits with at least one nonzero digit.
         case "$${UNFBACKUP_INTERVAL%[smhd]}" in
           *[!0-9]*) ;;
           *[1-9]*) valid_interval=true ;;
