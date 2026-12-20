@@ -16,9 +16,7 @@ class ReleaseTestCase(unittest.TestCase):
     previous_entry = "## [1.2.2] - 2026-12-17\n\n- Previous release.\n"
 
     def setUp(self):
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         self.repo = self.root / "checkout"
         self.repo.mkdir()
         (self.repo / "scripts").mkdir()
@@ -192,10 +190,7 @@ class ReleaseTagTests(ReleaseTestCase):
         self.changelog.write_text("# Changelog\n\n" + self.release_entry + "\n" + self.previous_entry + "\n" + self.reference)
 
     def git(self, *args):
-        return subprocess.check_output(
-            ["git", *args], cwd=self.repo, env=self.env, text=True, stderr=subprocess.PIPE,
-            timeout=30,
-        ).strip()
+        return self.git_bytes(*args).decode().strip()
 
     def git_bytes(self, *args):
         return subprocess.check_output(

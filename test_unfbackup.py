@@ -137,21 +137,17 @@ def local_https_server():
 
 class BackupTest(unittest.TestCase):
     def setUp(self):
-        directory = TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.dest_dir = Path(directory.name)
+        self.dest_dir = Path(self.enterContext(TemporaryDirectory()))
         self.output = self.dest_dir / "backup.unf"
         self.output.write_bytes(b"previous backup")
 
-        environment = patch.dict(os.environ, {
+        self.enterContext(patch.dict(os.environ, {
             "UNFBACKUP_USERNAME": "user",
             "UNFBACKUP_PASSWORD": "password",
             "UNFBACKUP_CONTROLLER_URL": "https://controller.example.com",
             "UNFBACKUP_DEST_DIR": str(self.dest_dir),
             "UNFBACKUP_DEST_FILENAME": self.output.name,
-        }, clear=True)
-        environment.start()
-        self.addCleanup(environment.stop)
+        }, clear=True))
 
     def run_main(self, argv=()):
         stdout, stderr = StringIO(), StringIO()
