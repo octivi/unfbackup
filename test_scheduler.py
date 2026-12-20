@@ -25,7 +25,7 @@ def require_compose():
 
 def render_services(env):
     config = subprocess.check_output(
-        ["docker", "compose", "--env-file", os.devnull, "--profile", "manual",
+        ["docker", "compose", "-f", "compose.yml", "--env-file", os.devnull, "--profile", "manual",
          "config", "--format", "json"],
         cwd=Path(__file__).parent, env=env, text=True,
     )

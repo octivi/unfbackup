@@ -98,7 +98,7 @@ jobs:
           install_args: python
 
       - name: Validate Compose configuration
-        run: docker compose --env-file .env.example --profile manual config --quiet
+        run: docker compose -f compose.yml --env-file .env.example --profile manual config --quiet
 
       - name: Run required scheduler tests
         run: UNFBACKUP_REQUIRE_COMPOSE=1 python -m unittest -v test_scheduler
