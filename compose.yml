@@ -40,7 +40,7 @@ services:
 
   scheduler:
     <<: *unfbackup-common
-    restart: on-failure:3
+    restart: unless-stopped
     command:
       - sh
       - -ec

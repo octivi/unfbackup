@@ -237,9 +237,15 @@ docker compose logs -f scheduler
 optionally followed by `s` (seconds), `m` (minutes), `h` (hours), or `d` (days), for example `30m`
 or `2h`. The first backup starts immediately. The interval starts after each attempt finishes,
 including failed backups. An invalid interval exits with status `2` before contacting the
-controller. The scheduler uses `on-failure:3`, allowing at most three automatic restart attempts
-after an exit with an error. After correcting `.env`, run `docker compose up -d scheduler` again.
-The scheduler also needs to be started explicitly after a Docker daemon restart.
+controller. The scheduler uses `unless-stopped` to resume automatically after a Docker daemon
+or host restart unless an administrator has stopped it. Invalid settings may cause repeated
+container restarts. Stop the service with `docker compose stop scheduler`, correct the settings
+in `.env` and recreate it. Use the same command to apply the updated configuration to an existing
+scheduler after upgrading.
+
+```sh
+docker compose up -d --build --force-recreate scheduler
+```
 
 On hosts with systemd or cron, you can also schedule `docker compose run --rm unfbackup` for
 one-shot backups.

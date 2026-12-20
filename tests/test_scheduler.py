@@ -112,8 +112,9 @@ sleep() {
         self.assertEqual(result.stdout, "backup\nsleep 30m\n" * 2)
         self.assertEqual(result.stderr, "unfbackup run failed\n" * 2)
 
-    def test_restart_attempts_are_bounded(self):
-        self.assertEqual(self.password_services["scheduler"]["restart"], "on-failure:3")
+    def test_service_restart_policies(self):
+        self.assertEqual(self.password_services["unfbackup"]["restart"], "no")
+        self.assertEqual(self.password_services["scheduler"]["restart"], "unless-stopped")
 
     def test_service_environment_in_compose(self):
         for services, password, password_file, user in (
