@@ -636,7 +636,9 @@ class BackupTest(unittest.TestCase):
     def test_empty_download_preserves_previous_backup(self):
         for encoding, body in (("identity", b""), ("gzip", gzip.compress(b""))):
             with self.subTest(encoding=encoding):
-                result = self.run_backup(body, headers={"Content-Encoding": encoding})
+                result = self.run_backup(body, headers={
+                    "Filename": "controller.unf", "Content-Encoding": encoding,
+                })
                 self.assert_failed_before_save(result, "did not include backup data")
 
     def test_truncated_download_preserves_previous_backup(self):
@@ -660,16 +662,33 @@ class BackupTest(unittest.TestCase):
                 )
                 self.assert_failed_before_save(result, message)
 
-    def test_missing_filename_preserves_previous_backup(self):
-        del os.environ["UNFBACKUP_DEST_FILENAME"]
-        result = self.run_backup(b"new backup", headers={})
-        self.assert_failed_before_save(result, "did not include Filename")
+    def test_missing_or_blank_filename_preserves_previous_backup(self):
+        for configured in (self.output.name, ""):
+            os.environ["UNFBACKUP_DEST_FILENAME"] = configured
+            for headers in (
+                {"Content-Type": "text/plain"},
+                {"Content-Type": "application/octet-stream"},
+                {"Filename": "", "Content-Type": "application/octet-stream"},
+                {"Filename": "   ", "Content-Type": "application/octet-stream"},
+            ):
+                with self.subTest(configured=configured, headers=headers):
+                    result = self.run_backup(b"Backup creation failed", headers=headers)
+                    self.assert_failed_before_save(result, "did not include Filename")
+
+    def test_text_download_preserves_previous_backup(self):
+        for configured in (self.output.name, ""):
+            os.environ["UNFBACKUP_DEST_FILENAME"] = configured
+            with self.subTest(configured=configured):
+                result = self.run_backup(b"Backup creation failed", headers={
+                    "Filename": "controller.unf", "Content-Type": "Text/Plain; charset=UTF-8",
+                })
+                self.assert_failed_before_save(result, "Content-Type: text/plain")
 
     def test_unusable_download_basenames(self):
         for filename in ("/", "//", "/sub/ ", "/sub/.", "/sub/..", "/sub/"):
             with self.subTest(filename=filename):
                 with self.assertRaisesRegex(unfbackup.BackupError, "download response included an unusable Filename"):
-                    unfbackup.automatic_filename({"Filename": filename})
+                    unfbackup.automatic_filename(filename)
 
     def test_unusable_download_filename_preserves_previous_backup(self):
         os.environ["UNFBACKUP_DEST_FILENAME"] = ""
@@ -678,12 +697,14 @@ class BackupTest(unittest.TestCase):
         self.assertEqual(len(stderr.splitlines()), 1)
         self.assertNotIn("/sub/", stderr)
 
-    def test_fixed_filename_ignores_controller_filename(self):
-        for headers in ({}, {"Filename": "bad\nname.unf"}):
-            with self.subTest(headers=headers):
+    def test_fixed_filename_uses_configured_name(self):
+        for filename in ("controller.unf", "bad\nname.unf", "/sub/"):
+            with self.subTest(filename=filename):
                 self.output.write_bytes(b"previous backup")
-                self.assertEqual(self.run_backup(b"new backup", headers=headers), (0, f"{self.output}\n", ""))
+                self.assertEqual(self.run_backup(b"new backup", headers={"Filename": filename}),
+                                 (0, f"{self.output}\n", ""))
                 self.assert_backup(b"new backup")
+                self.assertEqual(stat.S_IMODE(self.output.stat().st_mode), 0o600)
 
     def test_automatic_filename_preserves_spaces_and_timestamp(self):
         controller_filename = "/backups/controller backup.unf"
@@ -699,10 +720,24 @@ class BackupTest(unittest.TestCase):
 
     def test_binary_download_without_content_length(self):
         body = b"\x01"
-        self.assertEqual(self.run_backup(body, headers={
-            "Filename": "controller.unf", "Content-Type": "application/octet-stream",
-        }), (0, f"{self.output}\n", ""))
-        self.assert_backup(body)
+        automatic = self.dest_dir / "2026.12.18-123456-controller.unf"
+        for configured, path in ((self.output.name, self.output), ("", automatic)):
+            os.environ["UNFBACKUP_DEST_FILENAME"] = configured
+            for content_type in ("application/octet-stream", None):
+                with self.subTest(configured=configured, content_type=content_type):
+                    headers = {"Filename": "controller.unf"}
+                    if content_type is not None:
+                        headers["Content-Type"] = content_type
+                    self.output.write_bytes(b"previous backup")
+                    with patch("unfbackup.datetime") as clock:
+                        clock.now.return_value = datetime(2026, 12, 18, 12, 34, 56)
+                        self.assertEqual(self.run_backup(body, headers=headers), (0, f"{path}\n", ""))
+                    self.assertEqual(path.read_bytes(), body)
+                    self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+                    self.assertEqual(set(self.dest_dir.iterdir()), {self.output, path})
+                    if not configured:
+                        self.assertEqual(self.output.read_bytes(), b"previous backup")
+                        path.unlink()
 
     def test_gzip_download(self):
         body = b"new backup" * unfbackup.CHUNK_SIZE

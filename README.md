@@ -101,11 +101,12 @@ When `UNFBACKUP_DEST_FILENAME` is unset or empty, backups use the basename from 
 `Filename` header with a `YYYY.MM.DD-HHMMSS-` prefix. If the name is already taken, a numeric suffix
 (for example `-1` before `.unf`) is added or incremented. To use a fixed filename, set
 `UNFBACKUP_DEST_FILENAME` to a single filename component (for example `unifi-backup.unf`). The
-controller's `Filename` header is then ignored. The filename used must contain non-whitespace
+controller's `Filename` header must be present and nonblank in both modes. With a fixed filename,
+only the configured value determines the local filename. The filename used must contain non-whitespace
 characters, exclude control characters and line breaks, and cannot be `.` or `..`.
 
 Backup files have owner-only permissions. A download must return HTTP 200 without a Content-Range
-header, contain nonempty data, and have no HTML or JSON media type.
+header, contain nonempty data, and have no `text/*`, XHTML or JSON media type.
 The client requests uncompressed data and also supports gzip-encoded responses, checking their
 integrity during decompression. Other content encodings are rejected. The client also checks the
 transfer length when Content-Length is available. With a fixed filename, an existing backup is

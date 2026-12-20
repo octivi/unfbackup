@@ -258,11 +258,7 @@ def save_backup(response, output_path, *, replace_existing):
             temporary_path.unlink(missing_ok=True)
 
 
-def automatic_filename(headers):
-    filename = headers.get("Filename")
-    if not filename:
-        raise BackupError("download response did not include Filename")
-
+def automatic_filename(filename):
     # Preserve an empty or dot basename so it can be rejected as unusable.
     filename = os.path.basename(filename)
     if not usable_filename(filename):
@@ -277,13 +273,15 @@ def download_backup(session, config):
             raise BackupError(f"download response returned unexpected HTTP status {response.status_code}")
         if "Content-Range" in response.headers:
             raise BackupError("download response included Content-Range")
+        controller_filename = response.headers.get("Filename", "")
+        if not controller_filename.strip():
+            raise BackupError("download response did not include Filename")
         media_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
-        if media_type in {
-            "text/html", "application/xhtml+xml", "application/json", "text/json",
-        } or media_type.endswith("+json"):
+        if (media_type.startswith("text/") or media_type.endswith("+json")
+                or media_type in {"application/xhtml+xml", "application/json"}):
             raise BackupError(f"download response included unexpected Content-Type: {media_type}")
 
-        filename = config.configured_filename or automatic_filename(response.headers)
+        filename = config.configured_filename or automatic_filename(controller_filename)
         return save_backup(
             response, config.dest_dir / filename, replace_existing=config.configured_filename is not None,
         )
