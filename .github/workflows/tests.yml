@@ -56,10 +56,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Python using mise
+      - name: Install Python and Prettier using mise
         uses: jdx/mise-action@v5
         with:
-          install_args: python
+          install_args: python prettier
           cache_key: "{{default}}-python-${{ matrix.python }}"
 
       - name: Install Python dependencies

@@ -175,6 +175,8 @@ class ReleaseTagTests(ReleaseTestCase):
 
     def setUp(self):
         super().setUp()
+        shutil.copy2(PROJECT_ROOT / "scripts/prettify", self.repo / "scripts/prettify")
+        shutil.copy2(PROJECT_ROOT / ".prettierrc.yml", self.repo / ".prettierrc.yml")
         self.origin = self.root / "origin.git"
         template = self.root / "template"
         template.mkdir()
@@ -257,7 +259,62 @@ class ReleaseTagTests(ReleaseTestCase):
         self.assertEqual(len(assignments), 2)
         for index in assignments:
             lines[index] = b"release_tag=v1.2.3\n"
-        self.readme_after = b"".join(lines).decode()
+        self.readme_after = subprocess.check_output(
+            ["prettier", "--stdin-filepath", "README.md"], input=b"".join(lines),
+            cwd=self.repo, env=self.env, timeout=30,
+        ).decode()
+        self.release_and_check_publication()
+
+    def test_release_formats_only_release_files(self):
+        self.readme.write_text(self.readme_before + "\n-    Example.\n")
+        other_file = self.repo / "other.yaml"
+        other_file.write_text("items: [1,2]\n")
+        self.git("add", "README.md", "other.yaml")
+        self.git("commit", "-m", "Unformatted project files")
+        self.changelog.write_text(self.changelog.read_text().replace("- Fix a bug.", "-    Fix a bug."))
+        self.readme_after += "\n- Example.\n"
+        self.release_and_check_publication()
+        self.assertIn("- Fix a bug.", self.changelog.read_text())
+        self.assertNotIn("-    Fix a bug.", self.changelog.read_text())
+        self.assertEqual(other_file.read_text(), "items: [1,2]\n")
+
+    def test_retry_after_formatting_staged_changelog_and_readme(self):
+        self.readme.write_text(self.readme_before + "\n-    Example.\n")
+        self.git("add", "README.md")
+        self.git("commit", "-m", "Unformatted README")
+        self.changelog.write_text(self.changelog.read_text().replace("- Fix a bug.", "-    Fix a bug."))
+        self.git("add", "CHANGELOG.md")
+        self.readme_after += "\n- Example.\n"
+        hook = self.repo / ".git/hooks/pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        result = self.release("v1.2.3")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Commit failed", result.stderr)
+        self.assertEqual(self.readme.read_text(), self.readme_after)
+        self.assertEqual(self.git("status", "--short", "--", "CHANGELOG.md"), "MM CHANGELOG.md")
+        hook.unlink()
+        self.release_and_check_publication()
+
+    def test_retry_after_failed_formatting(self):
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        prettier = bin_dir / "prettier"
+        prettier.write_text('#!/bin/sh\n[ "$1" = --version ]\n')
+        prettier.chmod(0o755)
+        old_path = self.env["PATH"]
+        self.env["PATH"] = str(bin_dir) + os.pathsep + old_path
+        head = self.git("rev-parse", "HEAD")
+        remote_before = self.git("ls-remote", "origin")
+        result = self.release("v1.2.3")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Formatting failed", result.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+        self.assertEqual(self.git("tag"), "")
+        self.assertEqual(self.git("ls-remote", "origin"), remote_before)
+        self.assertFalse((self.repo / ".git/unfbackup-release.lock").exists())
+        self.env["PATH"] = old_path
         self.release_and_check_publication()
 
     def test_staged_changelog_can_be_released(self):

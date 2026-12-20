@@ -440,14 +440,15 @@ changes to other files before publishing.
 ./scripts/release v1.3.0
 ```
 
-The script updates the release tags in the README examples and records them together with any
-pending changelog changes in a single release commit, `chore: release v1.3.0`. It creates an
-annotated tag on that commit and pushes `main` and the tag to `origin` atomically. If committing,
-tagging or pushing fails, resolve the Git error and rerun the same command. The script accepts
-pending generated README updates for that tag and reuses an existing release commit or annotated tag
-when possible. A retry with an existing tag requires a clean working tree, an annotated tag pointing
-to the current commit on `main`, the release commit subject shown above, and README release examples
-already updated to the requested tag.
+The script updates the release tags in the README examples, formats `README.md` and `CHANGELOG.md`
+using `scripts/prettify` (Prettier from `mise.toml`), and records them together in a single release
+commit, `chore: release v1.3.0`. It creates an annotated tag on that commit and pushes `main` and
+the tag to `origin` atomically. If formatting, committing, tagging or pushing fails, resolve the
+error and rerun the same command. The script accepts pending generated README updates for that tag
+and reuses an existing release commit or annotated tag when possible. A retry with an existing tag
+requires a clean working tree, an annotated tag pointing to the current commit on `main`, the
+release commit subject shown above, and README release examples already updated to the requested
+tag.
 
 The tag push starts the [Release workflow](.github/workflows/release.yml). It runs the
 [Tests workflow](.github/workflows/tests.yml) on the tagged commit and checks the tag and changelog
