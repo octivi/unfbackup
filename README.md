@@ -67,6 +67,32 @@ On success, the script prints the saved backup path, for example
 `/home/user/unfbackup/backup/2026.12.19-120000-controller.unf`. For password files, custom
 certificates and other settings, see [Configuration](#configuration).
 
+## Upgrading from 1.x
+
+1. Check that the host runs a Unix-like system with Python 3.11 or newer. Preserve your existing
+   `.env` when updating the source or extracting the new release. For direct runs, recreate the
+   virtual environment if needed and install the pinned packages from `requirements.txt` as in
+   [Quick Start](#quick-start). If using systemd, follow the updated [installation steps](#systemd)
+   to update the application, dependencies and units, including the service timeout.
+2. Review [Configuration](#configuration) against `.env.example`. Use a direct HTTPS controller
+   URL with a valid host and optional port, without credentials, queries, fragments or redirects.
+   Configure [TLS verification](#tls-certificates) and exactly one of `UNFBACKUP_PASSWORD` or
+   `UNFBACKUP_PASSWORD_FILE`. Downloads require a nonblank `Filename` header in both naming modes
+   and reject text, XHTML and JSON responses. Login and download have a combined 9-minute time
+   limit, with a separate minute for logout. Remove any extra command-line arguments from scripts
+   that invoke the client.
+3. Check [Backup files](#backup-files). Automatic filenames require a filesystem supporting hard
+   links and preserve earlier backups on name collisions. Setting `UNFBACKUP_DEST_FILENAME` to a
+   valid single filename component replaces the preceding copy after a successful download. Verify
+   host directory write permissions for the runtime UID/GID in [Docker](#docker) or
+   [Docker Compose](#docker-compose). For the [scheduler](#scheduler), use a positive integer
+   `UNFBACKUP_INTERVAL` with an optional `s`, `m`, `h` or `d` suffix and recreate the service with
+   `docker compose up -d --build --force-recreate scheduler`. Automatic resumption after a Docker
+   daemon or host restart continues to work as in 1.x.
+4. Update release download scripts to use the `.sha256sum` checksum extension instead of `.sha256`.
+   Only 2.x receives [security updates](SECURITY.md). Run and verify your first backup using a
+   separate destination directory before switching your scheduled backups to the new version.
+
 ## Configuration
 
 Set the following environment variables.
