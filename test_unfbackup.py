@@ -222,44 +222,46 @@ class BackupTest(unittest.TestCase):
     def run_requests(self, responses, expected_steps, *, controller="https://controller.example.com",
                      expected_password="password"):
         responses = iter(responses)
+        steps = iter(expected_steps)
 
         def send(adapter, request, **kwargs):
-            result = next(responses, None)
-            if result is None:
+            step = next(steps, None)
+            if step is None:
                 self.fail(f"Unexpected HTTP request: {request.method} {request.url}")
+            method, path = API_ENDPOINTS[step]
+            self.assertEqual((request.method, request.url), (method, f"{controller}/{path}"))
+            self.assertEqual(kwargs["timeout"], (unfbackup.CONNECT_TIMEOUT, unfbackup.READ_TIMEOUT))
+            self.assertTrue(kwargs["verify"])
+            if step == "login":
+                self.assertEqual(json.loads(request.body), {
+                    "username": "user", "password": expected_password,
+                })
+            if step == "download":
+                self.assertTrue(kwargs["stream"])
+                self.assertEqual(request.headers["Accept-Encoding"], "identity")
+            if step == "logout":
+                self.assertEqual(request.headers["X-CSRF-Token"], "token")
+            result = next(responses, None)
+            self.assertIsNotNone(result, f"Missing response for {step}")
             if isinstance(result, requests.RequestException):
                 raise result
             return adapter.build_response(request, result)
 
-        with patch.object(requests.adapters.HTTPAdapter, "send", autospec=True, side_effect=send) as adapter_send:
+        with patch.object(requests.adapters.HTTPAdapter, "send", send):
             result = self.run_main()
-
-        endpoints = {
-            step: (method, f"{controller}/{path}")
-            for step, (method, path) in API_ENDPOINTS.items()
-        }
-        calls = adapter_send.call_args_list
-        self.assertEqual(
-            [(call.args[1].method, call.args[1].url) for call in calls],
-            [endpoints[step] for step in expected_steps],
-        )
-        for step, call in zip(expected_steps, calls):
-            self.assertEqual(call.kwargs["timeout"], (unfbackup.CONNECT_TIMEOUT, unfbackup.READ_TIMEOUT))
-            self.assertTrue(call.kwargs["verify"])
-            if step == "login":
-                self.assertEqual(json.loads(call.args[1].body), {
-                    "username": "user", "password": expected_password,
-                })
-            if step == "download":
-                self.assertTrue(call.kwargs["stream"])
-                self.assertEqual(call.args[1].headers["Accept-Encoding"], "identity")
-            if step == "logout":
-                self.assertEqual(call.args[1].headers["X-CSRF-Token"], "token")
+        self.assertEqual(list(steps), [], "Missing HTTP requests")
         return result
 
     def assert_backup(self, content):
         self.assertEqual(self.output.read_bytes(), content)
         self.assertEqual(list(self.dest_dir.iterdir()), [self.output])
+
+    def assert_failed_before_save(self, result, message):
+        status, stdout, stderr = result
+        self.assertEqual((status, stdout), (1, ""))
+        self.assertIn(message, stderr)
+        self.assert_backup(b"previous backup")
+        return stderr
 
     def test_load_config_without_session(self):
         os.environ["UNFBACKUP_PASSWORD"] = "config-secret"
@@ -374,13 +376,11 @@ class BackupTest(unittest.TestCase):
         path = self.password_file_path()
         path.write_text("file-secret\n", encoding="utf-8")
         os.environ["UNFBACKUP_PASSWORD_FILE"] = str(path)
-        status, stdout, stderr = self.run_requests(
+        result = self.run_requests(
             [response(status=401)], ["login"], expected_password="file-secret",
         )
-        self.assertEqual((status, stdout), (1, ""))
-        self.assertIn("401", stderr)
+        stderr = self.assert_failed_before_save(result, "401")
         self.assertNotIn("file-secret", stderr)
-        self.assert_backup(b"previous backup")
 
     def test_invalid_password_files(self):
         os.environ["UNFBACKUP_PASSWORD"] = ""
@@ -400,12 +400,10 @@ class BackupTest(unittest.TestCase):
                     unfbackup.read_password()
                 self.assertIn("UNFBACKUP_PASSWORD_FILE", str(raised.exception))
                 self.assertNotIn("file-secret", str(raised.exception))
-                status, stdout, stderr = self.run_requests([], [])
-                self.assertEqual((status, stdout), (1, ""))
-                self.assertIn(error, stderr)
+                result = self.run_requests([], [])
+                stderr = self.assert_failed_before_save(result, error)
                 self.assertNotIn(str(path), stderr)
                 self.assertNotIn("file-secret", stderr)
-                self.assert_backup(b"previous backup")
         os.environ["UNFBACKUP_PASSWORD_FILE"] = str(path.parent)
         with self.assertRaisesRegex(unfbackup.BackupError, "check the path and permissions"):
             unfbackup.read_password()
@@ -413,11 +411,9 @@ class BackupTest(unittest.TestCase):
             with self.assertRaisesRegex(unfbackup.BackupError, "check the path and permissions") as raised:
                 unfbackup.read_password()
         self.assertNotIn("file-secret", str(raised.exception))
-        status, stdout, stderr = self.run_requests([], [])
-        self.assertEqual((status, stdout), (1, ""))
-        self.assertIn("check the path and permissions", stderr)
+        result = self.run_requests([], [])
+        stderr = self.assert_failed_before_save(result, "check the path and permissions")
         self.assertNotIn(str(path.parent), stderr)
-        self.assert_backup(b"previous backup")
 
     def test_destination_must_be_an_existing_directory(self):
         for path in (self.dest_dir / "missing", self.output):
@@ -454,10 +450,8 @@ class BackupTest(unittest.TestCase):
     def test_missing_csrf_token_stops_before_download(self):
         for headers in ({}, {"X-CSRF-Token": ""}):
             with self.subTest(headers=headers):
-                status, stdout, stderr = self.run_requests([response(headers=headers)], ["login"])
-                self.assertEqual((status, stdout), (1, ""))
-                self.assertIn("login response did not include X-CSRF-Token", stderr)
-                self.assert_backup(b"previous backup")
+                result = self.run_requests([response(headers=headers)], ["login"])
+                self.assert_failed_before_save(result, "login response did not include X-CSRF-Token")
 
     def test_login_response_close_error_stops_before_download_and_logout(self):
         close = requests.Response.close
@@ -489,10 +483,8 @@ class BackupTest(unittest.TestCase):
             (expired_response(), f"backup exceeded its {unfbackup.BACKUP_TIMEOUT}-second time limit"),
         ):
             with self.subTest(message=message):
-                status, stdout, stderr = self.run_requests([failure], ["login"])
-                self.assertEqual((status, stdout), (1, ""))
-                self.assertIn(message, stderr)
-                self.assert_backup(b"previous backup")
+                result = self.run_requests([failure], ["login"])
+                self.assert_failed_before_save(result, message)
 
     def test_tls_verification_with_local_certificate(self):
         with local_https_server() as (controller, ca):
@@ -507,25 +499,21 @@ class BackupTest(unittest.TestCase):
             ):
                 with self.subTest(settings=settings), patch.dict(os.environ, settings):
                     self.output.write_bytes(b"previous backup")
-                    status, stdout, stderr = self.run_main()
+                    result = self.run_main()
                     if expected_error:
-                        self.assertEqual((status, stdout), (1, ""))
-                        self.assertIn(expected_error, stderr)
-                        self.assert_backup(b"previous backup")
+                        self.assert_failed_before_save(result, expected_error)
                     else:
-                        self.assertEqual((status, stdout, stderr), (0, f"{self.output}\n", expected_warning))
+                        self.assertEqual(result, (0, f"{self.output}\n", expected_warning))
                         self.assert_backup(b"new backup")
 
     def test_download_read_timeout_preserves_previous_backup(self):
         error = requests.exceptions.ReadTimeout("read timed out")
-        status, stdout, stderr = self.run_requests(
+        result = self.run_requests(
             [response(headers={"X-CSRF-Token": "token"}), error, response()],
             ["login", "download", "logout"],
         )
-        self.assertEqual((status, stdout), (1, ""))
-        self.assertIn("api/backup/download failed", stderr)
+        stderr = self.assert_failed_before_save(result, "api/backup/download failed")
         self.assertIn(str(error), stderr)
-        self.assert_backup(b"previous backup")
 
     def test_invalid_controller_urls(self):
         for value in (
@@ -558,12 +546,10 @@ class BackupTest(unittest.TestCase):
 
     def test_invalid_controller_url_stops_before_login(self):
         os.environ["UNFBACKUP_CONTROLLER_URL"] = "https://url-user:url-secret@example.com"
-        status, stdout, stderr = self.run_requests([], [])
-        self.assertEqual((status, stdout), (1, ""))
-        self.assertIn("UNFBACKUP_CONTROLLER_URL must not contain credentials", stderr)
+        result = self.run_requests([], [])
+        stderr = self.assert_failed_before_save(result, "UNFBACKUP_CONTROLLER_URL must not contain credentials")
         self.assertNotIn("url-user", stderr)
         self.assertNotIn("url-secret", stderr)
-        self.assert_backup(b"previous backup")
 
     def test_base_url_preserves_original_address(self):
         for controller in (
@@ -647,26 +633,20 @@ class BackupTest(unittest.TestCase):
             "unfbackup.os.link", side_effect=OSError(errno.EIO, "I/O error"),
         ):
             clock.now.return_value = datetime(2026, 12, 18, 12, 34, 56)
-            status, stdout, stderr = self.run_backup(b"new backup")
-        self.assertEqual((status, stdout), (1, ""))
-        self.assertIn(str(self.dest_dir / "2026.12.18-123456-controller.unf"), stderr)
+            result = self.run_backup(b"new backup")
+        stderr = self.assert_failed_before_save(result, str(self.dest_dir / "2026.12.18-123456-controller.unf"))
         self.assertIn("I/O error", stderr)
-        self.assert_backup(b"previous backup")
 
     def test_empty_download_preserves_previous_backup(self):
         for encoding, body in (("identity", b""), ("gzip", gzip.compress(b""))):
             with self.subTest(encoding=encoding):
-                status, stdout, stderr = self.run_backup(body, headers={"Content-Encoding": encoding})
-                self.assertEqual((status, stdout), (1, ""))
-                self.assertIn("did not include backup data", stderr)
-                self.assert_backup(b"previous backup")
+                result = self.run_backup(body, headers={"Content-Encoding": encoding})
+                self.assert_failed_before_save(result, "did not include backup data")
 
     def test_truncated_download_preserves_previous_backup(self):
         body = b"x" * (unfbackup.CHUNK_SIZE + 1)
-        status, stdout, stderr = self.run_backup(body, content_length=len(body) + 1)
-        self.assertEqual((status, stdout), (1, ""))
-        self.assertIn("api/backup/download failed", stderr)
-        self.assert_backup(b"previous backup")
+        result = self.run_backup(body, content_length=len(body) + 1)
+        self.assert_failed_before_save(result, "api/backup/download failed")
 
     def test_invalid_download_headers_preserve_previous_backup(self):
         for status_code, headers, message in (
@@ -679,19 +659,15 @@ class BackupTest(unittest.TestCase):
             (200, {"Content-Encoding": "br"}, "unsupported download Content-Encoding"),
         ):
             with self.subTest(status=status_code, headers=headers):
-                status, stdout, stderr = self.run_backup(
+                result = self.run_backup(
                     b"data", download_status=status_code, headers={"Filename": "controller.unf", **headers},
                 )
-                self.assertEqual((status, stdout), (1, ""))
-                self.assertIn(message, stderr)
-                self.assert_backup(b"previous backup")
+                self.assert_failed_before_save(result, message)
 
     def test_missing_filename_preserves_previous_backup(self):
         del os.environ["UNFBACKUP_DEST_FILENAME"]
-        status, stdout, stderr = self.run_backup(b"new backup", headers={})
-        self.assertEqual((status, stdout), (1, ""))
-        self.assertIn("did not include Filename", stderr)
-        self.assert_backup(b"previous backup")
+        result = self.run_backup(b"new backup", headers={})
+        self.assert_failed_before_save(result, "did not include Filename")
 
     def test_unusable_download_basenames(self):
         for filename in ("/", "//", "/sub/ ", "/sub/.", "/sub/..", "/sub/"):
@@ -701,12 +677,10 @@ class BackupTest(unittest.TestCase):
 
     def test_unusable_download_filename_preserves_previous_backup(self):
         os.environ["UNFBACKUP_DEST_FILENAME"] = ""
-        status, stdout, stderr = self.run_backup(b"new backup", headers={"Filename": "/sub/"})
-        self.assertEqual((status, stdout), (1, ""))
-        self.assertIn("download response included an unusable Filename", stderr)
+        result = self.run_backup(b"new backup", headers={"Filename": "/sub/"})
+        stderr = self.assert_failed_before_save(result, "download response included an unusable Filename")
         self.assertEqual(len(stderr.splitlines()), 1)
         self.assertNotIn("/sub/", stderr)
-        self.assert_backup(b"previous backup")
 
     def test_fixed_filename_ignores_controller_filename(self):
         for headers in ({}, {"Filename": "bad\nname.unf"}):
@@ -749,26 +723,22 @@ class BackupTest(unittest.TestCase):
         encoded = gzip.compress(b"new backup" * unfbackup.CHUNK_SIZE)
         for body in (encoded[:-4], encoded[:-8] + bytes([encoded[-8] ^ 1]) + encoded[-7:]):
             with self.subTest(length=len(body)):
-                status, stdout, stderr = self.run_backup(body, content_length=len(body), headers={
+                result = self.run_backup(body, content_length=len(body), headers={
                     "Filename": "controller.unf", "Content-Encoding": "gzip",
                 })
-                self.assertEqual((status, stdout), (1, ""))
-                self.assertIn("invalid gzip download response", stderr)
-                self.assert_backup(b"previous backup")
+                self.assert_failed_before_save(result, "invalid gzip download response")
 
     def test_gzip_with_truncated_transfer_preserves_previous_backup(self):
         encoded = gzip.compress(b"new backup" * unfbackup.CHUNK_SIZE)
-        status, stdout, stderr = self.run_backup(encoded, content_length=len(encoded) + 1, headers={
+        result = self.run_backup(encoded, content_length=len(encoded) + 1, headers={
             "Filename": "controller.unf", "Content-Encoding": "gzip",
         })
-        self.assertEqual((status, stdout), (1, ""))
-        self.assertIn("api/backup/download failed", stderr)
-        self.assert_backup(b"previous backup")
+        self.assert_failed_before_save(result, "api/backup/download failed")
 
     def test_backup_timeout_preserves_previous_backup_and_allows_next_run(self):
         previous_handler = signal.getsignal(signal.SIGALRM)
         with patch("unfbackup.BACKUP_TIMEOUT", 0.15):
-            status, stdout, stderr = self.run_requests(
+            result = self.run_requests(
                 [
                     response(headers={"X-CSRF-Token": "token"}),
                     slow_response(headers={"Filename": "controller.unf"}),
@@ -776,9 +746,7 @@ class BackupTest(unittest.TestCase):
                 ],
                 ["login", "download", "logout"],
             )
-        self.assertEqual((status, stdout), (1, ""))
-        self.assertIn("backup exceeded", stderr)
-        self.assert_backup(b"previous backup")
+        self.assert_failed_before_save(result, "backup exceeded")
         self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0, 0))
         self.assertEqual(signal.getsignal(signal.SIGALRM), previous_handler)
         self.assertEqual(self.run_backup(b"next backup"), (0, f"{self.output}\n", ""))
@@ -807,20 +775,16 @@ class BackupTest(unittest.TestCase):
     def test_write_error_preserves_previous_backup(self):
         error = OSError(errno.ENOSPC, "No space left on device")
         with patch("unfbackup.os.fsync", side_effect=error):
-            status, stdout, stderr = self.run_backup(b"new backup")
-        self.assertEqual((status, stdout), (1, ""))
-        self.assertIn(str(self.output), stderr)
+            result = self.run_backup(b"new backup")
+        stderr = self.assert_failed_before_save(result, str(self.output))
         self.assertIn("No space left on device", stderr)
-        self.assert_backup(b"previous backup")
 
     def test_replace_error_preserves_previous_backup(self):
         with patch("unfbackup.os.replace", side_effect=OSError(errno.EACCES, "Permission denied")):
-            status, stdout, stderr = self.run_backup(b"new backup")
-        self.assertEqual((status, stdout), (1, ""))
-        self.assertIn(str(self.output), stderr)
+            result = self.run_backup(b"new backup")
+        stderr = self.assert_failed_before_save(result, str(self.output))
         self.assertIn("Permission denied", stderr)
         self.assertNotIn("logout failed", stderr)
-        self.assert_backup(b"previous backup")
 
     def test_logout_error_reports_saved_backup(self):
         status, stdout, stderr = self.run_backup(b"new backup", logout_status=500)
@@ -829,14 +793,12 @@ class BackupTest(unittest.TestCase):
         self.assert_backup(b"new backup")
 
     def test_logout_error_preserves_download_error(self):
-        status, stdout, stderr = self.run_backup(b"", logout_status=500)
-        self.assertEqual((status, stdout), (1, ""))
-        self.assertIn("did not include backup data", stderr)
+        result = self.run_backup(b"", logout_status=500)
+        stderr = self.assert_failed_before_save(result, "did not include backup data")
         self.assertIn(
             "logout failed: POST https://controller.example.com/api/auth/logout failed: unexpected HTTP status 500",
             stderr,
         )
-        self.assert_backup(b"previous backup")
 
     def test_api_error_statuses_are_rejected(self):
         steps = ["login", "download", "logout"]
@@ -866,17 +828,17 @@ class BackupTest(unittest.TestCase):
                 ]
                 responses[steps.index(step)] = response(status=status_code, headers=headers, body=b"error response")
                 expected_steps = ["login"] if step == "login" else steps
-                status, stdout, stderr = self.run_requests(responses, expected_steps)
-                self.assertEqual(status, 1)
+                result = self.run_requests(responses, expected_steps)
                 method, endpoint = API_ENDPOINTS[step]
-                self.assertIn(
+                message = (
                     f"{method} https://controller.example.com/{endpoint} failed: "
-                    f"unexpected HTTP status {status_code}", stderr,
+                    f"unexpected HTTP status {status_code}"
                 )
                 if step == "logout":
-                    self.assertEqual(stdout, f"{self.output}\n")
+                    status, stdout, stderr = result
+                    self.assertEqual((status, stdout), (1, f"{self.output}\n"))
+                    self.assertIn(message, stderr)
                     self.assertIn("but logout failed", stderr)
                     self.assert_backup(b"new backup")
                 else:
-                    self.assertEqual(stdout, "")
-                    self.assert_backup(b"previous backup")
+                    self.assert_failed_before_save(result, message)
