@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 
 class ReleaseTestCase(unittest.TestCase):
     release_entry = "## [1.2.3] - 2026-12-18\n\n- Fix a bug.\n"
+    reference = "[1.2.3]: https://github.com/octivi/unfbackup/releases/tag/v1.2.3\n"
     previous_entry = "## [1.2.2] - 2026-12-17\n\n- Previous release.\n"
 
     def setUp(self):
@@ -65,9 +66,25 @@ class ReleaseCheckTests(ReleaseTestCase):
             "- Fix a bug.", "### Fixed\n\n<!-- Internal note\n## [1.2.3]\n-->\n"
             "- <!-- Issue context -->Fix a bug.<!-- More context -->",
         )
-        self.changelog.write_text("# Changelog\n\n" + notes + "\n" + self.previous_entry)
+        self.changelog.write_text("# Changelog\n\n" + notes + "\n" + self.previous_entry + "\n<!--\n" + self.reference + "-->\n" + self.reference)
         result = self.release("--check-changelog", "v1.2.3")
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_changelog_link_references(self):
+        for reference in (
+            "",
+            "<!--\n" + self.reference + "-->\n",
+            self.reference + self.reference,
+            self.reference.replace("unfbackup", "bash-boilerplate"),
+        ):
+            with self.subTest(reference=reference):
+                content = self.release_entry + "\n" + self.previous_entry + "\n" + reference
+                self.changelog.write_text(content)
+                result = self.release("--check-changelog", "v1.2.3")
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("link reference", result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(self.changelog.read_text(), content)
 
     def test_invalid_changelogs(self):
         heading = "## [1.2.3] - 2026-12-18\n\n"
@@ -172,7 +189,7 @@ class ReleaseTagTests(ReleaseTestCase):
         self.git("add", ".")
         self.git("commit", "-m", "Initial commit")
         self.git("push", "origin", "main")
-        self.changelog.write_text("# Changelog\n\n" + self.release_entry + "\n" + self.previous_entry)
+        self.changelog.write_text("# Changelog\n\n" + self.release_entry + "\n" + self.previous_entry + "\n" + self.reference)
 
     def git(self, *args):
         return subprocess.check_output(
@@ -216,6 +233,10 @@ class ReleaseTagTests(ReleaseTestCase):
         self.assert_release_refused_without_changes(
             "CHANGELOG.md release entry for 1.2.3 has no release notes.",
         )
+
+    def test_invalid_link_leaves_repositories_unchanged(self):
+        self.changelog.write_text(self.release_entry + "\n" + self.previous_entry)
+        self.assert_release_refused_without_changes("link reference")
 
     def test_check_changelog_on_tagged_commit(self):
         self.git("add", "CHANGELOG.md")

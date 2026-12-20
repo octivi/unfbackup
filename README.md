@@ -383,7 +383,8 @@ Validate the new changelog entry before preparing the release.
 ```
 
 This checks the tag format and whether the changelog starts with a unique, dated release entry
-matching the requested tag and containing release notes. You can run this check with pending
+matching the requested tag and containing release notes, plus exactly one visible link reference
+to that release. You can run this check with pending
 working-tree changes. The full release also checks the branch and working tree. Commit or set aside
 changes to other files before publishing.
 

@@ -62,12 +62,13 @@ validate_tag() {
 
 validate_changelog() {
   local version="${1#v}"
-  local release_date
+  local release_date release_info
+  local release_url="https://github.com/octivi/unfbackup/releases/tag/$1"
   [[ -f CHANGELOG.md && ! -L CHANGELOG.md ]] || fail 1 "CHANGELOG.md must be a regular file."
 
   # Require the documented heading and count duplicate versions, including
   # the unbracketed and v-prefixed forms accepted by the release notes action.
-  release_date=$(awk -v version="${version}" '
+  release_info=$(awk -v version="${version}" -v url="${release_url}" '
     # Keep visible text around comments, carrying comment state across lines.
     function visible_text(line, text, start, finish) {
       while (line != "") {
@@ -86,10 +87,22 @@ validate_changelog() {
       }
       return text
     }
-    BEGIN { prefix = "## [" version "] - " }
+    BEGIN { prefix = "## [" version "] - "; label = "[" version "]:" }
     {
       original = $0
       $0 = visible_text($0)
+    }
+    # Count visible link references anywhere in the changelog.
+    {
+      text = $0
+      sub(/^[[:blank:]]*/, "", text)
+      if (index(text, label) == 1) {
+        references++
+        target = substr(text, length(label) + 1)
+        sub(/^[[:blank:]]*/, "", target)
+        sub(/[[:blank:]]*$/, "", target)
+        if (target == url) valid = 1
+      }
     }
     # Recognize release sections and count all headings for this version.
     /^[[:blank:]]*##([[:blank:]]|$)/ {
@@ -113,6 +126,7 @@ validate_changelog() {
       if (date == "") exit 4
       if (!body) exit 5
       print date
+      print (references == 1 && valid)
     }
   ' CHANGELOG.md) || {
     case $? in
@@ -122,11 +136,14 @@ validate_changelog() {
       *) fail 1 "Cannot read release entry for ${version} in CHANGELOG.md." ;;
     esac
   }
+  release_date="${release_info%$'\n'*}"
   # Validate the extracted date's format and calendar value.
   if [[ ! "${release_date}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] ||
     ! date -d "${release_date}" +%F > /dev/null 2>&1; then
     fail 1 "Invalid release date for ${version} in CHANGELOG.md. Use YYYY-MM-DD."
   fi
+  [[ ${release_info##*$'\n'} == 1 ]] ||
+    fail 1 "CHANGELOG.md must define exactly one '[${version}]: ${release_url}' link reference."
 }
 
 validate_changelog_changes() {
