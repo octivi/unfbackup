@@ -200,9 +200,11 @@ fi
 ```
 
 Edit `.env` to set the controller URL and credentials. Compose uses `UNFBACKUP_UID` and
-`UNFBACKUP_GID` both when building and running the image (default `10001:10001`). If you already
+`UNFBACKUP_GID` when running the container (default `10001:10001`). If you already
 have a `.env`, set or update these values to match `id -u` and `id -g` if you want to run as your
 local user. Use numeric values, since Compose does not evaluate command substitutions in `.env`.
+After changing the IDs, adjust the host directory permissions and recreate the container. The image
+retains its own `unfbackup` account, so a process running with a different UID may have no account name.
 
 Create the host directory specified by `UNFBACKUP_OUTPUT_DIR`, `./backup` by default, before
 building and running. The bind mount must be writable by the runtime UID/GID, regardless of the

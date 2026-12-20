@@ -61,6 +61,7 @@ class SchedulerTests(unittest.TestCase):
         cls.secret_services = render_services(dict(
             env, UNFBACKUP_INTERVAL="", UNFBACKUP_PASSWORD="",
             UNFBACKUP_PASSWORD_FILE="/run/secrets/controller_password",
+            UNFBACKUP_UID="1000", UNFBACKUP_GID="100",
         ))
 
     def run_scheduler(self, interval, backup_status=0):
@@ -112,13 +113,21 @@ sleep() {
         self.assertEqual(self.password_services["scheduler"]["restart"], "on-failure:3")
 
     def test_service_environment_in_compose(self):
-        for services, password, password_file in (
-            (self.password_services, "test", ""),
-            (self.secret_services, "", "/run/secrets/controller_password"),
+        for services, password, password_file, user in (
+            (self.password_services, "test", "", "10001:10001"),
+            (self.secret_services, "", "/run/secrets/controller_password", "1000:100"),
         ):
             for name in ("unfbackup", "scheduler"):
                 with self.subTest(service=name, password_file=password_file):
-                    environment = services[name]["environment"]
+                    service = services[name]
+                    environment = service["environment"]
                     self.assertEqual(environment["UNFBACKUP_INTERVAL"], "1d")
                     self.assertEqual(environment["UNFBACKUP_PASSWORD"], password)
                     self.assertEqual(environment["UNFBACKUP_PASSWORD_FILE"], password_file)
+                    self.assertEqual(service["user"], user)
+                    self.assertFalse(service["build"].get("args"))
+                    self.assertEqual(len(service["volumes"]), 1)
+                    mount = service["volumes"][0]
+                    self.assertEqual(mount["type"], "bind")
+                    self.assertEqual(Path(mount["source"]), Path(__file__).resolve().parent / "backup")
+                    self.assertEqual(mount["target"], "/backup")

@@ -9,11 +9,7 @@
 # https://docs.docker.com/reference/compose-file/
 
 x-unfbackup-common: &unfbackup-common
-  build:
-    context: .
-    args:
-      UNFBACKUP_UID: ${UNFBACKUP_UID:-10001}
-      UNFBACKUP_GID: ${UNFBACKUP_GID:-10001}
+  build: .
   image: unfbackup:local
   user: ${UNFBACKUP_UID:-10001}:${UNFBACKUP_GID:-10001}
   cap_drop:
