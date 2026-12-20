@@ -133,12 +133,13 @@ You can edit a copy of `.env.example` and load its settings from `.env` for a si
 `UNFBACKUP_DEST_DIR` to your existing backup directory.
 
 ```sh
-(set -a; . ./.env; set +a; .venv/bin/python unfbackup.py)
+(set -a && . ./.env && .venv/bin/python unfbackup.py)
 ```
 
-`set -a` exports variables loaded from `.env`, so the Python process can read them from the
-environment. The parentheses run the command in a subshell, so those variables do not stay in your
-current shell session after the script exits.
+Source only a trusted `.env` file, as the shell executes its contents inside the subshell and
+exports its variables for the Python process. The program itself does not look for a `.env` file.
+Use single quotes to preserve spaces and dollar signs literally, for example
+`UNFBACKUP_PASSWORD='a $b  '`.
 
 ## Docker
 
