@@ -30,7 +30,7 @@ jobs:
       - name: Install tools using mise
         uses: jdx/mise-action@v5
         with:
-          install_args: hadolint shellcheck yamllint
+          install_args: hadolint prettier shellcheck yamllint
 
       - parallel:
           - name: Validate Dockerfile (Hadolint)
@@ -41,6 +41,9 @@ jobs:
 
           - name: Validate YAML files (Yamllint)
             run: ./tests/test_yaml
+
+          - name: Validate formatting (Prettier)
+            run: ./tests/test_prettify
 
   tests:
     name: Run Python tests (${{ matrix.python }})
