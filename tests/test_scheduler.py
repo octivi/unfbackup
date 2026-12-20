@@ -12,6 +12,9 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
 def require_compose():
     if shutil.which("docker") and subprocess.run(
         ["docker", "compose", "version"], capture_output=True,
@@ -27,7 +30,7 @@ def render_services(env):
     config = subprocess.check_output(
         ["docker", "compose", "-f", "compose.yml", "--env-file", os.devnull, "--profile", "manual",
          "config", "--format", "json"],
-        cwd=Path(__file__).parent, env=env, text=True,
+        cwd=PROJECT_ROOT, env=env, text=True,
     )
     return json.loads(config)["services"]
 
@@ -129,5 +132,5 @@ sleep() {
                     self.assertEqual(len(service["volumes"]), 1)
                     mount = service["volumes"][0]
                     self.assertEqual(mount["type"], "bind")
-                    self.assertEqual(Path(mount["source"]), Path(__file__).resolve().parent / "backup")
+                    self.assertEqual(Path(mount["source"]), PROJECT_ROOT / "backup")
                     self.assertEqual(mount["target"], "/backup")

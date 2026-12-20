@@ -101,7 +101,7 @@ jobs:
         run: docker compose -f compose.yml --env-file .env.example --profile manual config --quiet
 
       - name: Run required scheduler tests
-        run: UNFBACKUP_REQUIRE_COMPOSE=1 python -m unittest -v test_scheduler
+        run: UNFBACKUP_REQUIRE_COMPOSE=1 python -m unittest -v tests.test_scheduler
 
       - name: Build and test installation
         run: ./tests/test_installation

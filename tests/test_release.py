@@ -10,6 +10,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
 class ReleaseTestCase(unittest.TestCase):
     release_entry = "## [1.2.3] - 2026-12-18\n\n- Fix a bug.\n"
     reference = "[1.2.3]: https://github.com/octivi/unfbackup/releases/tag/v1.2.3\n"
@@ -20,7 +23,7 @@ class ReleaseTestCase(unittest.TestCase):
         self.repo = self.root / "checkout"
         self.repo.mkdir()
         (self.repo / "scripts").mkdir()
-        shutil.copy2(Path(__file__).parent / "scripts/release", self.repo / "scripts/release")
+        shutil.copy2(PROJECT_ROOT / "scripts/release", self.repo / "scripts/release")
         self.changelog = self.repo / "CHANGELOG.md"
         self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
         self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", LC_ALL="C")
@@ -244,7 +247,7 @@ class ReleaseTagTests(ReleaseTestCase):
         self.assertEqual(self.repository_state(), before)
 
     def test_stable_tag_is_published(self):
-        source = (Path(__file__).parent / "README.md").read_bytes()
+        source = (PROJECT_ROOT / "README.md").read_bytes()
         self.readme.write_bytes(source)
         self.git("add", "README.md")
         self.git("commit", "-m", "Use project README")
