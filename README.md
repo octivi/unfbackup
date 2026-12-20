@@ -237,7 +237,11 @@ docker compose logs -f scheduler
 optionally followed by `s` (seconds), `m` (minutes), `h` (hours), or `d` (days), for example `30m`
 or `2h`. The first backup starts immediately. The interval starts after each attempt finishes,
 including failed backups. An invalid interval exits with status `2` before contacting the
-controller. The scheduler uses `unless-stopped` to resume automatically after a Docker daemon
+controller. At startup, the scheduler also requires exactly one nonempty password source
+(`UNFBACKUP_PASSWORD` or `UNFBACKUP_PASSWORD_FILE`), including settings from Compose overrides.
+Missing or conflicting sources cause an exit with status `2` before the first backup attempt.
+A failed download or other failed client attempt is followed by the configured wait. The scheduler
+uses `unless-stopped` to resume automatically after a Docker daemon
 or host restart unless an administrator has stopped it. Invalid settings may cause repeated
 container restarts. Stop the service with `docker compose stop scheduler`, correct the settings
 in `.env` and recreate it. Use the same command to apply the updated configuration to an existing
@@ -288,8 +292,9 @@ services:
   scheduler: *password-secret
 ```
 
-Compose mounts the secret file read-only for both services. The Python client validates the
-password source at the start of each backup attempt. If setting `UNFBACKUP_PASSWORD_FILE`
+Compose mounts the secret file read-only for both services. The scheduler checks which password
+source is configured at startup. The Python client validates the password source and reads the
+password file on each backup attempt, allowing password rotation. If setting `UNFBACKUP_PASSWORD_FILE`
 directly in `.env`, use the path inside the container and make the file available there.
 
 ## systemd

@@ -67,7 +67,7 @@ class SchedulerTests(unittest.TestCase):
             UNFBACKUP_UID="1000", UNFBACKUP_GID="100",
         ))
 
-    def run_scheduler(self, interval, backup_status=0):
+    def run_scheduler(self, interval, backup_status=0, *, password="test-secret", password_file=""):
         shell, flag, script = self.password_services["scheduler"]["command"]
         # Stub the backup and sleep commands, stopping after the second wait.
         stubs = """
@@ -85,7 +85,10 @@ sleep() {
         # Convert escaped Compose dollars to the syntax seen by the container shell.
         return subprocess.run(
             [shell, flag, stubs + script.replace("$$", "$")],
-            env=dict(os.environ, UNFBACKUP_INTERVAL=interval, BACKUP_STATUS=str(backup_status)),
+            env=dict(
+                os.environ, UNFBACKUP_INTERVAL=interval, BACKUP_STATUS=str(backup_status),
+                UNFBACKUP_PASSWORD=password, UNFBACKUP_PASSWORD_FILE=password_file,
+            ),
             capture_output=True, text=True, timeout=5,
         )
 
@@ -111,6 +114,24 @@ sleep() {
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "backup\nsleep 30m\n" * 2)
         self.assertEqual(result.stderr, "unfbackup run failed\n" * 2)
+
+    def test_invalid_password_sources_stop_before_backup(self):
+        for password, password_file in (("", ""), ("test-secret", "/run/secrets/test-secret")):
+            with self.subTest(password_set=bool(password), file_set=bool(password_file)):
+                result = self.run_scheduler("1d", password=password, password_file=password_file)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("UNFBACKUP_PASSWORD", result.stderr)
+                self.assertIn("UNFBACKUP_PASSWORD_FILE", result.stderr)
+                self.assertNotIn("test-secret", result.stderr)
+
+    def test_valid_password_sources_allow_repeated_backups(self):
+        for password, password_file in (("test-secret", ""), ("", "/run/secrets/test-secret")):
+            with self.subTest(password_set=bool(password), file_set=bool(password_file)):
+                result = self.run_scheduler("1s", password=password, password_file=password_file)
+                self.assertEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "backup\nsleep 1s\n" * 2)
+                self.assertEqual(result.stderr, "")
 
     def test_service_restart_policies(self):
         self.assertEqual(self.password_services["unfbackup"]["restart"], "no")
