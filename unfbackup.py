@@ -130,27 +130,22 @@ def dest_filename(value):
 
 
 def load_config():
-    username = env("UNFBACKUP_USERNAME")
-    password = read_password()
-    controller = base_url(env("UNFBACKUP_CONTROLLER_URL"))
-    dest_dir = Path(env("UNFBACKUP_DEST_DIR"))
-    configured_filename = dest_filename(os.environ.get("UNFBACKUP_DEST_FILENAME", ""))
-    verify_tls = os.environ.get("UNFBACKUP_ALLOW_INSECURE_TLS", "").lower() not in TRUTHY
+    config = BackupConfig(
+        username=env("UNFBACKUP_USERNAME"),
+        password=read_password(),
+        controller=base_url(env("UNFBACKUP_CONTROLLER_URL")),
+        dest_dir=Path(env("UNFBACKUP_DEST_DIR")),
+        configured_filename=dest_filename(os.environ.get("UNFBACKUP_DEST_FILENAME", "")),
+        verify_tls=os.environ.get("UNFBACKUP_ALLOW_INSECURE_TLS", "").lower() not in TRUTHY,
+    )
 
-    if not dest_dir.is_dir():
-        raise BackupError(f"UNFBACKUP_DEST_DIR is not an existing directory: {dest_dir}")
+    if not config.dest_dir.is_dir():
+        raise BackupError(f"UNFBACKUP_DEST_DIR is not an existing directory: {config.dest_dir}")
 
-    if not verify_tls and (os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get("CURL_CA_BUNDLE")):
+    if not config.verify_tls and (os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get("CURL_CA_BUNDLE")):
         raise BackupError("UNFBACKUP_ALLOW_INSECURE_TLS conflicts with REQUESTS_CA_BUNDLE or CURL_CA_BUNDLE")
 
-    return BackupConfig(
-        username=username,
-        password=password,
-        controller=controller,
-        dest_dir=dest_dir,
-        configured_filename=configured_filename,
-        verify_tls=verify_tls,
-    )
+    return config
 
 
 @contextmanager

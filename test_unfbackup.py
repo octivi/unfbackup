@@ -289,6 +289,24 @@ class BackupTest(unittest.TestCase):
                         unfbackup.load_config()
             session.assert_not_called()
 
+    def test_load_config_preserves_validation_order(self):
+        os.environ.update(
+            UNFBACKUP_USERNAME="",
+            UNFBACKUP_DEST_DIR=str(self.dest_dir / "missing"),
+            UNFBACKUP_ALLOW_INSECURE_TLS="yes",
+            REQUESTS_CA_BUNDLE="/custom-ca.pem",
+        )
+        with patch.object(requests, "Session") as session:
+            with self.assertRaisesRegex(unfbackup.BackupError, "missing required environment variable: UNFBACKUP_USERNAME"):
+                unfbackup.load_config()
+            os.environ["UNFBACKUP_USERNAME"] = "user"
+            with self.assertRaisesRegex(unfbackup.BackupError, "UNFBACKUP_DEST_DIR is not an existing directory"):
+                unfbackup.load_config()
+            os.environ["UNFBACKUP_DEST_DIR"] = str(self.dest_dir)
+            with self.assertRaisesRegex(unfbackup.BackupError, "UNFBACKUP_ALLOW_INSECURE_TLS conflicts"):
+                unfbackup.load_config()
+            session.assert_not_called()
+
     def test_missing_required_environment_variables(self):
         for name in (
             "UNFBACKUP_USERNAME",
