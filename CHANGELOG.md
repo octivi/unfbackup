@@ -7,8 +7,8 @@ for migration instructions.
 
 ### Changed
 
-- **Breaking:** Require a Unix-like system and Python 3.11 or newer. Pin the runtime dependencies
-  in `requirements.txt` and the Python Docker base image by version and digest
+- **Breaking:** Require a Unix-like system and Python 3.11 or newer. Pin the runtime dependencies in
+  `requirements.txt` and the Python Docker base image by version and digest
   ([`c5a7d76`](https://github.com/octivi/unfbackup/commit/c5a7d76bef3ed81adb0a9c1d2e18136a6451fc6f),
   [`3137fae`](https://github.com/octivi/unfbackup/commit/3137fae0ea45f5b5ad7660c868f1a00d4d8ca51c))
   (Marcin Engelmann)
@@ -22,13 +22,13 @@ for migration instructions.
   ([`08126b2`](https://github.com/octivi/unfbackup/commit/08126b2f20781480adf9121b13831f4334a84f84),
   [`ff28229`](https://github.com/octivi/unfbackup/commit/ff28229c56168b8a98c00f7fa9e2610590dccb29))
   (Marcin Engelmann)
-- **Breaking:** Reject blank or unusable backup filenames, including control characters and
-  line breaks. Require a usable controller basename when selecting an automatic name
+- **Breaking:** Reject blank or unusable backup filenames, including control characters and line
+  breaks. Require a usable controller basename when selecting an automatic name
   ([`4e18867`](https://github.com/octivi/unfbackup/commit/4e18867b29560b1dcda69b157214049460df1379),
   [`11436ba`](https://github.com/octivi/unfbackup/commit/11436bafe0358652f0d34df5fa46780943e4481b))
   (Marcin Engelmann)
-- **Breaking:** Require hard-link support for automatic filenames. Preserve complete backups
-  on name collisions using numeric suffixes, including during concurrent runs
+- **Breaking:** Require hard-link support for automatic filenames. Preserve complete backups on name
+  collisions using numeric suffixes, including during concurrent runs
   ([`8d3fa1a`](https://github.com/octivi/unfbackup/commit/8d3fa1a4fbf71755b26eaedd044ec15ea3b00c01))
   (Marcin Engelmann)
 - **Breaking:** Require a positive integer scheduler interval in seconds with an optional `s`, `m`,
@@ -50,12 +50,12 @@ for migration instructions.
 - **Breaking:** Rename the release checksum files from `.sha256` to `.sha256sum`
   ([`1da07bb`](https://github.com/octivi/unfbackup/commit/1da07bbee160a6544a609b7cd5195eeed9d42421))
   (Marcin Engelmann)
-- Keep installed application files root-owned and preserve the existing systemd
-  configuration during upgrades
+- Keep installed application files root-owned and preserve the existing systemd configuration during
+  upgrades
   ([`0dd8f20`](https://github.com/octivi/unfbackup/commit/0dd8f2075983764c5b3be9c7ac1664ae795b21d5))
   (Marcin Engelmann)
-- Require stable release tags and a dated changelog entry before publishing, with automated
-  tests and release note validation
+- Require stable release tags and a dated changelog entry before publishing, with automated tests
+  and release note validation
   ([`b165f0b`](https://github.com/octivi/unfbackup/commit/b165f0b6bcea459ae42065cd6969f88566d70ccf),
   [`8f2ce4f`](https://github.com/octivi/unfbackup/commit/8f2ce4f46f00fc12985cac40f0e5a6e8130ed334),
   [`1e41a8b`](https://github.com/octivi/unfbackup/commit/1e41a8b726ef282a4b4ef61d3871c83e0056b40d),

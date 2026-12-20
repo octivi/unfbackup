@@ -63,7 +63,7 @@ jobs:
         uses: jdx/mise-action@v5
         with:
           install_args: python prettier
-          cache_key: "{{default}}-python-${{ matrix.python }}"
+          cache_key: '{{default}}-python-${{ matrix.python }}'
 
       - name: Install Python dependencies
         run: |
