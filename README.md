@@ -27,13 +27,20 @@ account with the `Super Admin` role to create and download backups. The download
 
 Download the release archive, verify its checksum and extract it. If you already have a source
 checkout, continue with the virtual environment setup below.
+Releases v1.0.0 through v1.0.2 use the `.sha256` checksum extension. Later releases use `.sha256sum`.
 
 ```sh
 release_tag=v1.0.2
-curl -fsSLO "https://github.com/octivi/unfbackup/releases/download/${release_tag}/unfbackup-${release_tag}.tar.gz" \
-  && curl -fsSLO "https://github.com/octivi/unfbackup/releases/download/${release_tag}/unfbackup-${release_tag}.tar.gz.sha256" \
-  && sha256sum -c "unfbackup-${release_tag}.tar.gz.sha256" \
-  && tar -xzf "unfbackup-${release_tag}.tar.gz" \
+archive="unfbackup-${release_tag}.tar.gz"
+release_url="https://github.com/octivi/unfbackup/releases/download/${release_tag}"
+checksum_extension=sha256sum
+case "$release_tag" in
+  v1.0.0|v1.0.1|v1.0.2) checksum_extension=sha256 ;;
+esac
+curl -fsSLO "${release_url}/${archive}" \
+  && curl -fsSLO "${release_url}/${archive}.${checksum_extension}" \
+  && sha256sum -c "${archive}.${checksum_extension}" \
+  && tar -xzf "${archive}" \
   && cd "unfbackup-${release_tag}"
 ```
 
@@ -414,7 +421,7 @@ its own checks in parallel.
 Verify that it publishes the tagged image to GHCR for `linux/amd64` and `linux/arm64` and then
 uses the prepared release notes to create a
 [GitHub release](https://github.com/octivi/unfbackup/releases) with those notes, `unfbackup.py`, the
-`unfbackup-<tag>.tar.gz` archive, and a `.sha256` checksum file for each of the two artifacts.
+`unfbackup-<tag>.tar.gz` archive, and a `.sha256sum` checksum file for each of the two artifacts.
 
 ## License
 

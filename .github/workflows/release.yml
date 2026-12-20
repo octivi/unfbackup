@@ -75,8 +75,8 @@ jobs:
           release_url="https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}"
           archive="unfbackup-${{ github.ref_name }}.tar.gz"
           curl -fsSLO "${release_url}/${archive}" \
-            && curl -fsSLO "${release_url}/${archive}.sha256" \
-            && sha256sum -c "${archive}.sha256" \
+            && curl -fsSLO "${release_url}/${archive}.sha256sum" \
+            && sha256sum -c "${archive}.sha256sum" \
             && tar -xzf "${archive}"
           ```
 
@@ -191,8 +191,8 @@ jobs:
         run: |
           # Record checksums with filenames relative to the release directory.
           cd dist/release
-          sha256sum unfbackup.py > unfbackup.py.sha256
-          sha256sum "unfbackup-${GITHUB_REF_NAME}.tar.gz" > "unfbackup-${GITHUB_REF_NAME}.tar.gz.sha256"
+          sha256sum unfbackup.py > unfbackup.py.sha256sum
+          sha256sum "unfbackup-${GITHUB_REF_NAME}.tar.gz" > "unfbackup-${GITHUB_REF_NAME}.tar.gz.sha256sum"
 
       - name: Publish release
         uses: softprops/action-gh-release@v3
@@ -202,9 +202,9 @@ jobs:
           generate_release_notes: false
           files: |
             ./dist/release/unfbackup.py
-            ./dist/release/unfbackup.py.sha256
+            ./dist/release/unfbackup.py.sha256sum
             ./dist/release/unfbackup-${{ github.ref_name }}.tar.gz
-            ./dist/release/unfbackup-${{ github.ref_name }}.tar.gz.sha256
+            ./dist/release/unfbackup-${{ github.ref_name }}.tar.gz.sha256sum
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
