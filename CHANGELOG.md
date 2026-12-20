@@ -1,8 +1,9 @@
 # Changelog
 
-## [Unreleased]
+## [2.0.0] - 2026-12-21
 
-See [Upgrading from 1.x](https://github.com/octivi/unfbackup/blob/main/README.md#upgrading-from-1x)
+See
+[Upgrading from 1.x](https://github.com/octivi/unfbackup/blob/v2.0.0/README.md#upgrading-from-1x)
 for migration instructions.
 
 ### Changed
@@ -160,7 +161,7 @@ for migration instructions.
   ([`1a488b7`](https://github.com/octivi/unfbackup/commit/1a488b77f0cd2e40639d31e76f24ddec85b5dead))
   (Marcin Engelmann)
 
-[Unreleased]: https://github.com/octivi/unfbackup/compare/v1.0.2...HEAD
+[2.0.0]: https://github.com/octivi/unfbackup/releases/tag/v2.0.0
 [1.0.2]: https://github.com/octivi/unfbackup/releases/tag/v1.0.2
 [1.0.1]: https://github.com/octivi/unfbackup/releases/tag/v1.0.1
 [1.0.0]: https://github.com/octivi/unfbackup/releases/tag/v1.0.0
