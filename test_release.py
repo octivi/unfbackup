@@ -219,7 +219,7 @@ class ReleaseTagTests(ReleaseTestCase):
         self.assertEqual(self.git("--git-dir", str(self.origin), "rev-parse", "main"), commit)
         self.assertEqual(self.git("--git-dir", str(self.origin), "rev-parse", "v1.2.3^{commit}"), commit)
         self.assertEqual(self.git("show", "v1.2.3:CHANGELOG.md"), self.changelog.read_text().strip())
-        self.assertEqual(self.git("show", "v1.2.3:README.md"), self.readme_after.strip())
+        self.assertEqual(self.git_bytes("show", "v1.2.3:README.md"), self.readme_after.encode())
         return result
 
     def test_invalid_tag_leaves_repositories_unchanged(self):
@@ -249,6 +249,17 @@ class ReleaseTagTests(ReleaseTestCase):
         self.assertEqual(self.repository_state(), before)
 
     def test_stable_tag_is_published(self):
+        source = (Path(__file__).parent / "README.md").read_bytes()
+        self.readme.write_bytes(source)
+        self.git("add", "README.md")
+        self.git("commit", "-m", "Use project README")
+
+        lines = source.splitlines(keepends=True)
+        assignments = [index for index, line in enumerate(lines) if line.startswith(b"release_tag=")]
+        self.assertEqual(len(assignments), 2)
+        for index in assignments:
+            lines[index] = b"release_tag=v1.2.3\n"
+        self.readme_after = b"".join(lines).decode()
         self.release_and_check_publication()
 
     def test_staged_changelog_can_be_released(self):
