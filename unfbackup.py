@@ -254,6 +254,10 @@ def save_backup(response, output_path, *, replace_existing):
         if replace_existing:
             temporary_path = None
         return published_path
+    except (requests.RequestException, HTTPError):
+        raise
+    except OSError as error:
+        raise BackupError(f"cannot save backup to {output_path}: {error.strerror or error}") from error
     finally:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)

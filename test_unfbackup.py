@@ -608,9 +608,13 @@ class BackupTest(unittest.TestCase):
 
     def test_automatic_publication_error_cleans_up_temporary_file(self):
         del os.environ["UNFBACKUP_DEST_FILENAME"]
-        with patch("unfbackup.os.link", side_effect=OSError(errno.EIO, "I/O error")):
+        with patch("unfbackup.datetime") as clock, patch(
+            "unfbackup.os.link", side_effect=OSError(errno.EIO, "I/O error"),
+        ):
+            clock.now.return_value = datetime(2026, 12, 18, 12, 34, 56)
             status, stdout, stderr = self.run_backup(b"new backup")
         self.assertEqual((status, stdout), (1, ""))
+        self.assertIn(str(self.dest_dir / "2026.12.18-123456-controller.unf"), stderr)
         self.assertIn("I/O error", stderr)
         self.assert_backup(b"previous backup")
 
@@ -769,6 +773,7 @@ class BackupTest(unittest.TestCase):
         with patch("unfbackup.os.fsync", side_effect=error):
             status, stdout, stderr = self.run_backup(b"new backup")
         self.assertEqual((status, stdout), (1, ""))
+        self.assertIn(str(self.output), stderr)
         self.assertIn("No space left on device", stderr)
         self.assert_backup(b"previous backup")
 
@@ -776,6 +781,7 @@ class BackupTest(unittest.TestCase):
         with patch("unfbackup.os.replace", side_effect=OSError(errno.EACCES, "Permission denied")):
             status, stdout, stderr = self.run_backup(b"new backup")
         self.assertEqual((status, stdout), (1, ""))
+        self.assertIn(str(self.output), stderr)
         self.assertIn("Permission denied", stderr)
         self.assertNotIn("logout failed", stderr)
         self.assert_backup(b"previous backup")
