@@ -61,6 +61,12 @@ for migration instructions.
   [`1e41a8b`](https://github.com/octivi/unfbackup/commit/1e41a8b726ef282a4b4ef61d3871c83e0056b40d),
   [`8975d13`](https://github.com/octivi/unfbackup/commit/8975d132ac5455c43f4fd901f4eed27f8c419ff7))
   (Marcin Engelmann)
+- Format the README and changelog with Prettier before creating a release commit, and check
+  repository formatting in CI
+  ([`e253134`](https://github.com/octivi/unfbackup/commit/e253134ff7ad66fc238d4dd4a976a680251ca84a),
+  [`1618a41`](https://github.com/octivi/unfbackup/commit/1618a41532e04ccaab6a0a8e00c8f5615b606f97),
+  [`0d779b9`](https://github.com/octivi/unfbackup/commit/0d779b97b722d451d99006908f68e8ea35d04271))
+  (Marcin Engelmann)
 
 ### Added
 
