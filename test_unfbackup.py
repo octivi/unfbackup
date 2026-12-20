@@ -13,6 +13,7 @@ import signal
 import ssl
 import subprocess
 import stat
+import sys
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -135,13 +136,57 @@ class BackupTest(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
 
-    def run_main(self):
+    def run_main(self, argv=()):
         stdout, stderr = StringIO(), StringIO()
         with redirect_stdout(stdout), redirect_stderr(stderr):
-            status = unfbackup.main()
+            status = unfbackup.main(argv)
         self.assertNotIn("password", stderr.getvalue())
         self.assertNotIn("Traceback", stderr.getvalue())
         return status, stdout.getvalue(), stderr.getvalue()
+
+    def test_help_without_configuration(self):
+        with patch.dict(os.environ, {}, clear=True), patch.object(unfbackup, "load_config") as config:
+            for flag in ("-h", "--help"):
+                with self.subTest(flag=flag):
+                    status, stdout, stderr = self.run_main([flag])
+                    self.assertEqual((status, stderr), (0, ""))
+                    for text in ("Usage:", "UNFBACKUP_USERNAME", "UNFBACKUP_PASSWORD",
+                                 "UNFBACKUP_PASSWORD_FILE", "exactly one", "UNFBACKUP_CONTROLLER_URL",
+                                 "UNFBACKUP_DEST_DIR", "UNFBACKUP_DEST_FILENAME", "replaces"):
+                        self.assertIn(text, stdout)
+            config.assert_not_called()
+        self.assert_backup(b"previous backup")
+
+    def test_unexpected_arguments_stop_before_configuration(self):
+        with patch.object(unfbackup, "load_config") as config, patch.object(requests, "Session") as session:
+            for argv in (["--dry-run"], ["argument-secret"], ["--help", "argument-secret"]):
+                with self.subTest(argv=argv):
+                    status, stdout, stderr = self.run_main(argv)
+                    self.assertEqual((status, stdout), (2, ""))
+                    self.assertIn("--help", stderr)
+                    self.assertNotIn("argument-secret", stderr)
+            config.assert_not_called()
+            session.assert_not_called()
+        self.assert_backup(b"previous backup")
+
+    def test_command_line_entry_point(self):
+        script = Path(unfbackup.__file__).resolve()
+        os.environ["UNFBACKUP_PASSWORD_FILE"] = str(self.dest_dir / "missing-secret")
+        for argv, status in ((["--help"], 0), (["--dry-run"], 2), (["argument-secret"], 2),
+                             (["--help", "argument-secret"], 2)):
+            with self.subTest(argv=argv):
+                result = subprocess.run(
+                    [sys.executable, str(script), *argv], capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertNotIn("argument-secret", result.stderr)
+                if status == 0:
+                    self.assertIn("Usage:", result.stdout)
+                    self.assertEqual(result.stderr, "")
+                else:
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn("--help", result.stderr)
+        self.assert_backup(b"previous backup")
 
     def run_backup(self, body, *, content_length=None, logout_status=200, download_status=200, headers=None):
         if headers is None:

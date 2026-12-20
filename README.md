@@ -10,7 +10,7 @@ backup file, and stores it in a destination directory.
 
 It can be run directly with Python, in Docker, through Docker Compose, or from a systemd timer. It
 prints the path after saving the backup. If logout then fails, it reports the error and exits with
-status `1`.
+status `1`. Run `python unfbackup.py --help` for usage and required environment variables.
 
 ## Tested Versions
 

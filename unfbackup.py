@@ -313,7 +313,21 @@ def run_backup():
                     print(f"unfbackup: logout failed: {error}", file=sys.stderr)
 
 
-def main():
+def main(argv=()):
+    if len(argv) == 1 and argv[0] in ("-h", "--help"):
+        print(
+            "Usage: unfbackup.py [-h | --help]\n\n"
+            "Run a backup using environment variables:\n"
+            "  UNFBACKUP_USERNAME\n"
+            "  UNFBACKUP_PASSWORD or UNFBACKUP_PASSWORD_FILE (set exactly one)\n"
+            "  UNFBACKUP_CONTROLLER_URL\n"
+            "  UNFBACKUP_DEST_DIR\n\n"
+            "Optional UNFBACKUP_DEST_FILENAME replaces an existing backup with that name."
+        )
+        return 0
+    if argv:
+        print("unfbackup: unexpected arguments; use --help for usage", file=sys.stderr)
+        return 2
     try:
         run_backup()
     except (BackupError, OSError) as error:
@@ -323,4 +337,4 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))
