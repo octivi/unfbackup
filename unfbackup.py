@@ -68,12 +68,12 @@ def read_password():
 
     try:
         password = Path(password_file).read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        raise BackupError("UNFBACKUP_PASSWORD_FILE must contain UTF-8 text") from None
     except (OSError, ValueError):
-        raise BackupError("cannot read UNFBACKUP_PASSWORD_FILE as UTF-8") from None
-    if password.endswith("\r\n"):
-        password = password[:-2]
-    else:
-        password = password.removesuffix("\n")
+        raise BackupError("cannot read UNFBACKUP_PASSWORD_FILE; check the path and permissions") from None
+    if password.endswith("\n"):
+        password = password[:-1].removesuffix("\r")
     if not password:
         raise BackupError("UNFBACKUP_PASSWORD_FILE is empty")
     return password

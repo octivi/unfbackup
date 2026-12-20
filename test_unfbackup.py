@@ -288,87 +288,101 @@ class BackupTest(unittest.TestCase):
                     with self.assertRaisesRegex(unfbackup.BackupError, f"missing required environment variable: {name}"):
                         unfbackup.load_config()
 
+    def password_file_path(self):
+        return Path(self.enterContext(TemporaryDirectory())) / "secret"
+
     def test_password_file_preserves_password_characters(self):
         os.environ.pop("UNFBACKUP_PASSWORD")
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "secret"
-            os.environ["UNFBACKUP_PASSWORD_FILE"] = str(path)
-            for content, expected in (
-                (" secret  ", " secret  "),
-                (" secret  \n", " secret  "),
-                (" secret  \r\n", " secret  "),
-                ("sécret\n\n", "sécret\n"),
-                (" ", " "),
-            ):
-                with self.subTest(content=content):
-                    path.write_bytes(content.encode("utf-8"))
-                    self.assertEqual(unfbackup.read_password(), expected)
+        path = self.password_file_path()
+        os.environ["UNFBACKUP_PASSWORD_FILE"] = str(path)
+        for content, expected in (
+            (" secret  ", " secret  "),
+            (" secret  \n", " secret  "),
+            (" secret  \r\n", " secret  "),
+            ("sécret\n\n", "sécret\n"),
+            (" ", " "),
+            ("secret\r", "secret\r"),
+        ):
+            with self.subTest(content=content):
+                path.write_bytes(content.encode("utf-8"))
+                self.assertEqual(unfbackup.read_password(), expected)
 
     def test_password_file_is_used_for_login(self):
         os.environ.pop("UNFBACKUP_PASSWORD")
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "secret"
-            path.write_bytes(b" secret  \r\n")
-            os.environ["UNFBACKUP_PASSWORD_FILE"] = str(path)
-            result = self.run_requests(
-                [
-                    response(headers={"X-CSRF-Token": "token"}),
-                    response(headers={"Filename": "controller.unf"}, body=b"new backup"),
-                    response(),
-                ],
-                ["login", "download", "logout"], expected_password=" secret  ",
-            )
-            self.assertEqual(result, (0, f"{self.output}\n", ""))
-            self.assert_backup(b"new backup")
+        path = self.password_file_path()
+        path.write_bytes(b" secret  \r\n")
+        os.environ["UNFBACKUP_PASSWORD_FILE"] = str(path)
+        result = self.run_requests(
+            [
+                response(headers={"X-CSRF-Token": "token"}),
+                response(headers={"Filename": "controller.unf"}, body=b"new backup"),
+                response(),
+            ],
+            ["login", "download", "logout"], expected_password=" secret  ",
+        )
+        self.assertEqual(result, (0, f"{self.output}\n", ""))
+        self.assert_backup(b"new backup")
 
     def test_password_file_conflicts_with_password_variable(self):
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "secret"
-            path.write_text("file-secret", encoding="utf-8")
-            os.environ["UNFBACKUP_PASSWORD_FILE"] = str(path)
-            with self.assertRaisesRegex(
-                unfbackup.BackupError, "set only one of UNFBACKUP_PASSWORD and UNFBACKUP_PASSWORD_FILE",
-            ) as error:
-                unfbackup.read_password()
-            self.assertNotIn("file-secret", str(error.exception))
+        path = self.password_file_path()
+        path.write_text("file-secret", encoding="utf-8")
+        os.environ["UNFBACKUP_PASSWORD"] = "password"
+        os.environ["UNFBACKUP_PASSWORD_FILE"] = str(path)
+        with self.assertRaisesRegex(
+            unfbackup.BackupError, "set only one of UNFBACKUP_PASSWORD and UNFBACKUP_PASSWORD_FILE",
+        ) as error:
+            unfbackup.read_password()
+        self.assertNotIn("file-secret", str(error.exception))
 
     def test_password_file_is_not_logged_on_login_failure(self):
         os.environ.pop("UNFBACKUP_PASSWORD")
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "secret"
-            path.write_text("file-secret\n", encoding="utf-8")
-            os.environ["UNFBACKUP_PASSWORD_FILE"] = str(path)
-            status, stdout, stderr = self.run_requests(
-                [response(status=401)], ["login"], expected_password="file-secret",
-            )
-            self.assertEqual((status, stdout), (1, ""))
-            self.assertIn("401", stderr)
-            self.assertNotIn("file-secret", stderr)
-            self.assert_backup(b"previous backup")
+        path = self.password_file_path()
+        path.write_text("file-secret\n", encoding="utf-8")
+        os.environ["UNFBACKUP_PASSWORD_FILE"] = str(path)
+        status, stdout, stderr = self.run_requests(
+            [response(status=401)], ["login"], expected_password="file-secret",
+        )
+        self.assertEqual((status, stdout), (1, ""))
+        self.assertIn("401", stderr)
+        self.assertNotIn("file-secret", stderr)
+        self.assert_backup(b"previous backup")
 
     def test_invalid_password_files(self):
         os.environ["UNFBACKUP_PASSWORD"] = ""
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "secret"
-            os.environ["UNFBACKUP_PASSWORD_FILE"] = str(path)
-            for content, error in (
-                (None, "cannot read"),
-                (b"", "is empty"),
-                (b"\n", "is empty"),
-                (b"\r\n", "is empty"),
-                (b"file-secret\xff", "cannot read"),
-            ):
-                with self.subTest(content=content):
-                    if content is not None:
-                        path.write_bytes(content)
-                    with self.assertRaisesRegex(unfbackup.BackupError, error) as raised:
-                        unfbackup.read_password()
-                    self.assertIn("UNFBACKUP_PASSWORD_FILE", str(raised.exception))
-                    self.assertNotIn("file-secret", str(raised.exception))
-            with patch.object(Path, "read_bytes", side_effect=PermissionError("file-secret")):
-                with self.assertRaisesRegex(unfbackup.BackupError, "cannot read UNFBACKUP_PASSWORD_FILE") as raised:
+        path = self.password_file_path()
+        os.environ["UNFBACKUP_PASSWORD_FILE"] = str(path)
+        for content, error in (
+            (None, "check the path and permissions"),
+            (b"", "is empty"),
+            (b"\n", "is empty"),
+            (b"\r\n", "is empty"),
+            (b"file-secret\xff", "must contain UTF-8 text"),
+        ):
+            with self.subTest(content=content):
+                if content is not None:
+                    path.write_bytes(content)
+                with self.assertRaisesRegex(unfbackup.BackupError, error) as raised:
                     unfbackup.read_password()
-            self.assertNotIn("file-secret", str(raised.exception))
+                self.assertIn("UNFBACKUP_PASSWORD_FILE", str(raised.exception))
+                self.assertNotIn("file-secret", str(raised.exception))
+                status, stdout, stderr = self.run_requests([], [])
+                self.assertEqual((status, stdout), (1, ""))
+                self.assertIn(error, stderr)
+                self.assertNotIn(str(path), stderr)
+                self.assertNotIn("file-secret", stderr)
+                self.assert_backup(b"previous backup")
+        os.environ["UNFBACKUP_PASSWORD_FILE"] = str(path.parent)
+        with self.assertRaisesRegex(unfbackup.BackupError, "check the path and permissions"):
+            unfbackup.read_password()
+        with patch.object(Path, "read_bytes", side_effect=PermissionError("file-secret")):
+            with self.assertRaisesRegex(unfbackup.BackupError, "check the path and permissions") as raised:
+                unfbackup.read_password()
+        self.assertNotIn("file-secret", str(raised.exception))
+        status, stdout, stderr = self.run_requests([], [])
+        self.assertEqual((status, stdout), (1, ""))
+        self.assertIn("check the path and permissions", stderr)
+        self.assertNotIn(str(path.parent), stderr)
+        self.assert_backup(b"previous backup")
 
     def test_destination_must_be_an_existing_directory(self):
         for path in (self.dest_dir / "missing", self.output):
