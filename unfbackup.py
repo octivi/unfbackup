@@ -263,8 +263,20 @@ def save_backup(response, output_path, *, replace_existing):
             temporary_path.unlink(missing_ok=True)
 
 
-def download_backup(session, controller, dest_dir, configured_filename):
-    url = urljoin(controller, "api/backup/download")
+def automatic_filename(headers):
+    filename = headers.get("Filename")
+    if not filename:
+        raise BackupError("download response did not include Filename")
+
+    # Preserve an empty or dot basename so it can be rejected as unusable.
+    filename = os.path.basename(filename)
+    if not usable_filename(filename):
+        raise BackupError("download response included an unusable Filename")
+    return f"{datetime.now():%Y.%m.%d-%H%M%S}-{filename}"
+
+
+def download_backup(session, config):
+    url = urljoin(config.controller, "api/backup/download")
     with request(session, "GET", url, stream=True, headers={"Accept-Encoding": "identity"}) as response:
         if response.status_code != 200:
             raise BackupError(f"download response returned unexpected HTTP status {response.status_code}")
@@ -276,19 +288,10 @@ def download_backup(session, controller, dest_dir, configured_filename):
         } or media_type.endswith("+json"):
             raise BackupError(f"download response included unexpected Content-Type: {media_type}")
 
-        if configured_filename:
-            return save_backup(response, dest_dir / configured_filename, replace_existing=True)
-
-        filename = response.headers.get("Filename")
-        if not filename:
-            raise BackupError("download response did not include Filename")
-
-        # Preserve an empty or dot basename so it can be rejected as unusable.
-        filename = os.path.basename(filename)
-        if not usable_filename(filename):
-            raise BackupError("download response included an unusable Filename")
-        output_path = dest_dir / f"{datetime.now():%Y.%m.%d-%H%M%S}-{filename}"
-        return save_backup(response, output_path, replace_existing=False)
+        filename = config.configured_filename or automatic_filename(response.headers)
+        return save_backup(
+            response, config.dest_dir / filename, replace_existing=config.configured_filename is not None,
+        )
 
 
 def run_backup():
@@ -304,7 +307,7 @@ def run_backup():
         try:
             with operation_timeout(BACKUP_TIMEOUT, "backup"):
                 csrf_token = login(session, config)
-                output_path = download_backup(session, config.controller, config.dest_dir, config.configured_filename)
+                output_path = download_backup(session, config)
                 print(output_path)
         finally:
             if csrf_token:

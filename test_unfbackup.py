@@ -678,7 +678,8 @@ class BackupTest(unittest.TestCase):
     def test_unusable_download_basenames(self):
         for filename in ("/", "//", "/sub/ ", "/sub/.", "/sub/..", "/sub/"):
             with self.subTest(filename=filename):
-                self.assertFalse(unfbackup.usable_filename(os.path.basename(filename)))
+                with self.assertRaisesRegex(unfbackup.BackupError, "download response included an unusable Filename"):
+                    unfbackup.automatic_filename({"Filename": filename})
 
     def test_unusable_download_filename_preserves_previous_backup(self):
         os.environ["UNFBACKUP_DEST_FILENAME"] = ""
