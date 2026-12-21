@@ -17,6 +17,9 @@ name: Tests
   pull_request:
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
   linters:
     name: Run linters
@@ -27,23 +30,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install tools using mise
+      - name: Install lint tools using mise
         uses: jdx/mise-action@v5
         with:
-          install_args: python hadolint prettier shellcheck yamllint
+          install_args: hadolint node prettier python shellcheck yamllint
 
-      - parallel:
-          - name: Validate Dockerfile (Hadolint)
-            run: ./tests/test_dockerfile
-
-          - name: Validate Shell scripts (Shellcheck)
-            run: ./tests/test_shell
-
-          - name: Validate YAML files (Yamllint)
-            run: ./tests/test_yaml
-
-          - name: Validate formatting (Prettier)
-            run: ./tests/test_prettify
+      - name: Run linters
+        run: mise run lint
 
   tests:
     name: Run Python tests (${{ matrix.python }})
@@ -59,32 +52,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Python and Prettier using mise
+      - name: Install test tools using mise
         uses: jdx/mise-action@v5
         with:
-          install_args: python prettier
+          install_args: node prettier python
           cache_key: '{{default}}-python-${{ matrix.python }}'
 
-      - name: Install Python dependencies
-        run: |
-          python -m venv .venv
-          .venv/bin/python -m pip install -r requirements.txt
-
-      - name: Check Python version
-        run: |
-          version=$(sed -n 's/^python = "\(.*\)"$/\1/p' mise.toml)
-          test -n "$version"
-          grep -Fq "FROM python:${version}-slim@sha256:" Dockerfile
-          actual=$(.venv/bin/python -c 'import platform; print(platform.python_version())')
-          echo "Python ${actual}"
-          if [[ -n "$MISE_PYTHON_VERSION" ]]; then
-            [[ "$actual" == "$MISE_PYTHON_VERSION".* ]]
-          else
-            test "$actual" = "$version"
-          fi
-
       - name: Run unit tests
-        run: .venv/bin/python -m unittest discover -v
+        run: mise run test:unit
 
   installation:
     name: Validate Compose and installation
@@ -100,11 +75,5 @@ jobs:
         with:
           install_args: python
 
-      - name: Validate Compose configuration
-        run: docker compose -f compose.yml --env-file .env.example --profile manual config --quiet
-
-      - name: Run required scheduler tests
-        run: UNFBACKUP_REQUIRE_COMPOSE=1 python -m unittest -v tests.test_scheduler
-
-      - name: Build and test installation
-        run: ./tests/test_installation
+      - name: Validate Compose and installation
+        run: mise run test:installation

@@ -1,0 +1,22 @@
+---
+# SPDX-FileCopyrightText: 2026  IMAGIN sp. z o.o.
+# SPDX-FileContributor: Marcin Engelmann <mengelmann@octivi.com>
+# SPDX-License-Identifier: MIT
+#
+# Part of the unfbackup UniFi OS controller backup project (https://github.com/octivi/unfbackup)
+# Maintained by Octivi's DevOps team (https://octivi.com/devops)
+
+# Shared hooks can also be invoked by worktrees on branches without this config.
+lefthook: test ! -f lefthook.yml || mise exec -- lefthook
+source_dir: tools/git-hooks
+
+# Script jobs run even for empty commits and pushes without file changes.
+pre-commit:
+  jobs:
+    - name: lint
+      script: lint
+
+pre-push:
+  jobs:
+    - name: check
+      script: check
