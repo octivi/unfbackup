@@ -8,7 +8,7 @@
 
 # Shared hooks can also be invoked by worktrees on branches without this config.
 lefthook: test ! -f lefthook.yml || mise exec -- lefthook
-source_dir: tools/git-hooks
+source_dir: scripts/git-hooks
 
 # Script jobs run even for empty commits and pushes without file changes.
 pre-commit:
