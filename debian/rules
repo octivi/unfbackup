@@ -1,0 +1,29 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@
+
+override_dh_auto_test:
+	/usr/bin/python3 -B -m unittest -v tests.test_unfbackup
+
+override_dh_auto_install:
+	install -Dm0755 unfbackup.py debian/unfbackup/usr/bin/unfbackup
+	install -Dm0600 debian/unfbackup.conf debian/unfbackup/etc/unfbackup/unfbackup.conf
+
+execute_after_dh_fixperms:
+	chmod 0600 debian/unfbackup/etc/unfbackup/unfbackup.conf
+
+execute_before_dh_installsystemd:
+	dh_installsysusers
+
+override_dh_installsystemd:
+	dh_installsystemd --no-enable --no-start --no-stop-on-upgrade
+	# Adapt the shared service to the packaged executable, configuration and state directory.
+	sed -i -e '/^WorkingDirectory=/d' \
+		-e 's|^EnvironmentFile=.*|EnvironmentFile=/etc/unfbackup/unfbackup.conf|' \
+		-e 's|^ExecStart=.*|ExecStart=/usr/bin/unfbackup|' \
+		-e 's|^ReadWritePaths=.*|StateDirectory=unfbackup\nStateDirectoryMode=0700|' \
+		"$$(find debian/unfbackup -type f -name unfbackup.service)"
+
+override_dh_installchangelogs:
+	dh_installchangelogs CHANGELOG.md

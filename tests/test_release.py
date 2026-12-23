@@ -256,7 +256,7 @@ class ReleaseTagTests(ReleaseTestCase):
 
         lines = source.splitlines(keepends=True)
         assignments = [index for index, line in enumerate(lines) if line.startswith(b"release_tag=")]
-        self.assertEqual(len(assignments), 2)
+        self.assertEqual(len(assignments), 3)
         for index in assignments:
             lines[index] = b"release_tag=v1.2.3\n"
         self.readme_after = subprocess.check_output(

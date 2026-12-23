@@ -1,0 +1,67 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026  IMAGIN sp. z o.o.
+# SPDX-FileContributor: Marcin Engelmann <mengelmann@octivi.com>
+# SPDX-License-Identifier: MIT
+
+set -eu
+test "$#" -eq 1
+package=$1
+export DEBIAN_FRONTEND=noninteractive
+
+apt-get update -qq
+apt-get install -y --no-install-recommends systemd openssl "${package}"
+
+config=/etc/unfbackup/unfbackup.conf
+mode=$(stat -c '%u:%g:%a' "${config}")
+test "${mode}" = 0:0:600
+getent passwd unfbackup
+getent group unfbackup
+test "$(systemctl --root=/ is-enabled unfbackup.timer || :)" = disabled
+systemd-analyze verify unfbackup.service unfbackup.timer
+runuser -u unfbackup -- unfbackup --help
+
+# Create the service's state directory without starting systemd as PID 1.
+install -d -o unfbackup -g unfbackup -m 0700 /var/lib/unfbackup
+# Exercise the installed executable as the service user against the HTTPS test controller.
+/usr/bin/python3 -B - <<'PY'
+import subprocess
+from pathlib import Path
+from tests.test_unfbackup import local_https_server
+
+with local_https_server() as (controller, ca):
+    ca.parent.chmod(0o755)
+    backup = Path("/var/lib/unfbackup/test.unf")
+    result = subprocess.run([
+        "runuser", "-u", "unfbackup", "--", "env", "-i",
+        "UNFBACKUP_USERNAME=user", "UNFBACKUP_PASSWORD=test-password",
+        f"UNFBACKUP_CONTROLLER_URL={controller}",
+        f"UNFBACKUP_DEST_DIR={backup.parent}",
+        f"UNFBACKUP_DEST_FILENAME={backup.name}",
+        f"REQUESTS_CA_BUNDLE={ca}",
+        "/usr/bin/unfbackup",
+    ], check=True, capture_output=True, text=True, timeout=30)
+    assert result.stdout.strip() == str(backup), result
+    assert backup.read_bytes() == b"new backup"
+    assert backup.stat().st_mode & 0o777 == 0o600
+PY
+cp /var/lib/unfbackup/test.unf /tmp/expected-backup
+printf '\nUNFBACKUP_USERNAME=regression-test\n' >> "${config}"
+cp "${config}" /tmp/expected-config
+systemctl --root=/ enable unfbackup.timer
+
+dpkg -i "${package}"
+cmp "${config}" /tmp/expected-config
+mode=$(stat -c '%u:%g:%a' "${config}")
+test "${mode}" = 0:0:600
+timer_state=$(systemctl --root=/ is-enabled unfbackup.timer)
+test "${timer_state}" = enabled
+cmp /var/lib/unfbackup/test.unf /tmp/expected-backup
+
+apt-get remove -y unfbackup
+test ! -e /usr/bin/unfbackup
+cmp "${config}" /tmp/expected-config
+cmp /var/lib/unfbackup/test.unf /tmp/expected-backup
+
+apt-get purge -y unfbackup
+test ! -e "${config}"
+cmp /var/lib/unfbackup/test.unf /tmp/expected-backup

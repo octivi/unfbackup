@@ -61,6 +61,112 @@ jobs:
       - name: Run unit tests
         run: mise run test:unit
 
+  system_python:
+    name: Run tests with system Python (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [debian:12, debian:13, ubuntu:24.04, ubuntu:26.04]
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Test with distribution packages
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --rm --volume "$PWD:/source:ro" --workdir /source "$IMAGE" sh -ec '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y --no-install-recommends \
+              python3 python3-requests python3-urllib3 ca-certificates openssl
+            /usr/bin/python3 -c "import sys, requests, urllib3; print(sys.version, requests.__version__, urllib3.__version__)"
+            /usr/bin/python3 -B -m unittest -v tests.test_unfbackup
+          '
+
+  # Build once for package installation tests and publication by the release workflow.
+  debian_package:
+    name: Build Debian package
+    needs: system_python
+    runs-on: ubuntu-latest
+    container: debian:13
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install packaging tools
+        run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends \
+            build-essential debhelper dh-python devscripts lintian git \
+            python3 python3-requests python3-urllib3 ca-certificates openssl
+
+      - name: Check out repository code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build source and binary packages
+        env:
+          DEBFULLNAME: Marcin Engelmann
+          DEBEMAIL: mengelmann@octivi.com
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            ./scripts/release --check-tag "$GITHUB_REF_NAME"
+            dch --newversion "${GITHUB_REF_NAME#v}-1" --distribution unstable \
+              "Package upstream release ${GITHUB_REF_NAME}."
+          fi
+          version=$(dpkg-parsechangelog --show-field Version)
+          upstream_version=${version%-*}
+          git archive --format=tar --prefix="unfbackup-${upstream_version}/" HEAD -- . ':!debian' \
+            | gzip -n > "../unfbackup_${upstream_version}.orig.tar.gz"
+          dpkg-buildpackage -us -uc
+          lintian --fail-on error,warning ../unfbackup_*.changes
+          mkdir -p dist/debian
+          cp "../unfbackup_${version}_all.deb" dist/debian/
+
+      - name: Upload Debian package
+        uses: actions/upload-artifact@v7
+        with:
+          name: debian-package
+          path: dist/debian/*.deb
+          if-no-files-found: error
+          overwrite: true
+
+  debian_installation:
+    name: Test Debian package (${{ matrix.image }})
+    needs: debian_package
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [debian:12, debian:13, ubuntu:24.04, ubuntu:26.04]
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download Debian package
+        uses: actions/download-artifact@v8
+        with:
+          name: debian-package
+          path: dist/debian
+
+      - name: Test package installation and removal
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --rm \
+            --volume "$PWD:/source:ro" --workdir /source \
+            --volume "$PWD/dist/debian:/packages:ro" "$IMAGE" \
+            sh -ec './tests/test_debian_package /packages/unfbackup_*_all.deb'
+
   installation:
     name: Validate Compose and installation
     runs-on: ubuntu-latest

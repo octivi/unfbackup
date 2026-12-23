@@ -8,9 +8,10 @@
 `unfbackup` is a small Python tool that logs in to a UniFi OS controller, downloads the controller
 backup file, and stores it in a destination directory.
 
-It can be run directly with Python, in Docker, through Docker Compose, or from a systemd timer. It
-prints the path after saving the backup. If logout then fails, it reports the error and exits with
-status `1`. Run `python unfbackup.py --help` for usage and required environment variables.
+It can be installed as a [Debian package](#debian-package), run directly with Python, in Docker,
+through Docker Compose, or from a systemd timer. It prints the path after saving the backup. If
+logout then fails, it reports the error and exits with status `1`. Run `python unfbackup.py --help`
+for usage and required environment variables.
 
 ## Tested Versions
 
@@ -18,6 +19,59 @@ The script has been tested on CloudKey Gen 2 with:
 
 - UniFi OS UCK G2: `5.0.16`-`6.1.7`
 - UniFi Network: `10.3.58`-`11.1.67`
+
+## Debian package
+
+Releases include an architecture-independent `.deb` package for Debian 12 and 13 and Ubuntu 24.04
+and 26.04 LTS. It uses the system Python and libraries supplied by APT.
+
+Choose a release tag that provides a Debian package, download and verify the package, then install
+it using APT.
+
+```sh
+release_tag=vX.Y.Z
+release_url="https://github.com/octivi/unfbackup/releases/download/${release_tag}"
+package="unfbackup_${release_tag#v}-1_all.deb"
+curl -fsSLO "${release_url}/${package}" \
+  && curl -fsSLO "${release_url}/${package}.sha256sum" \
+  && sha256sum -c "${package}.sha256sum" \
+  && sudo apt install "./${package}"
+```
+
+The package installs `/usr/bin/unfbackup`, the systemd units and a configuration file at
+`/etc/unfbackup/unfbackup.conf` (readable only by root). Edit the configuration with your controller
+details. Set exactly one password source and keep `UNFBACKUP_DEST_DIR=/var/lib/unfbackup` to match
+the service's writable directory. systemd creates that directory with mode `0700` on the first run.
+See [Configuration](#configuration) for optional settings.
+
+```sh
+sudoedit /etc/unfbackup/unfbackup.conf
+sudo systemctl start unfbackup.service
+sudo journalctl -u unfbackup.service
+```
+
+After verifying that the first backup succeeded, activate the timer for automatic daily backups. The
+timer is initially disabled.
+
+```sh
+sudo systemctl enable --now unfbackup.timer
+systemctl list-timers unfbackup.timer
+```
+
+Install a newer `.deb` using the same `apt install` command to update the package. Local
+configuration and backups are preserved. `sudo apt remove unfbackup` removes the application and
+stops the timer while retaining the configuration. `sudo apt purge unfbackup` also removes the
+packaged configuration; existing backups in `/var/lib/unfbackup` are retained in both cases.
+
+### Migrating from a manual systemd installation
+
+If you previously followed the [manual systemd instructions](#systemd), stop and disable the old
+timer, stop the service, and archive the manually installed units from `/etc/systemd/system/` before
+installing the Debian package. Those units take precedence over the packaged units. Reload systemd
+after moving them. Transfer the settings from `/opt/unfbackup/.env` to
+`/etc/unfbackup/unfbackup.conf`, update the destination to `/var/lib/unfbackup`, and review any
+custom systemd drop-ins and password or CA certificate paths. The old backups remain in
+`/var/backups/unfbackup` and can be copied to the new destination if needed.
 
 ## Quick Start
 
@@ -418,8 +472,11 @@ mise run check
 ```
 
 The full functional suite requires a running Docker daemon with Docker Compose. CI runs Python unit
-tests on both supported Python versions, and installation tests in a separate job. Run only the unit
-tests with `mise run test:unit` or the installation tests with `mise run test:installation`.
+tests on both supported Python versions and on the system Python and APT libraries from Debian 12,
+Debian 13, Ubuntu 24.04 and Ubuntu 26.04. It also builds the Debian source and binary packages,
+checks them with Lintian, and tests package installation, reinstallation and removal on all four
+distributions. Run only the unit tests with `mise run test:unit` or the Docker and manual systemd
+installation tests with `mise run test:installation`.
 
 ## Dependency updates
 
@@ -432,6 +489,9 @@ checks those packages, GitHub Actions and the Docker base image digest weekly. T
 workflow checks development tools weekly and opens a pull request with updated pins in `mise.toml`.
 When Python changes, it also updates the version and digest in `Dockerfile` in the same pull
 request. CI checks that both Python pins match.
+
+The Debian package declares its system dependencies in `debian/control`. Its compatibility tests use
+the versions available from the distribution repositories, including security updates.
 
 ## Releasing
 
@@ -482,7 +542,9 @@ own checks in parallel.
 Verify that it publishes the tagged image to GHCR for `linux/amd64` and `linux/arm64` and then uses
 the prepared release notes to create a
 [GitHub release](https://github.com/octivi/unfbackup/releases) with those notes, `unfbackup.py`, the
-`unfbackup-<tag>.tar.gz` archive, and a `.sha256sum` checksum file for each of the two artifacts.
+`unfbackup-<tag>.tar.gz` archive, `unfbackup_<version>-1_all.deb`, and a `.sha256sum` checksum file
+for each artifact. The Debian package is built in Debian 13, with its version derived from the
+release tag, and validated on all four supported Debian and Ubuntu releases before publication.
 
 ## License
 

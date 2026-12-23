@@ -14,3 +14,11 @@ __pycache__/
 
 backup/
 .env
+
+/dist/
+/debian/.debhelper/
+/debian/debhelper-build-stamp
+/debian/files
+/debian/unfbackup/
+/debian/unfbackup.substvars
+/debian/unfbackup.debhelper.log

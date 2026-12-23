@@ -69,6 +69,20 @@ jobs:
 
           ## Install
 
+          On Debian 12/13 and Ubuntu 24.04/26.04 LTS, download and install the Debian package.
+          See the [Debian package instructions](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.md#debian-package)
+          for configuration and activation.
+
+          ```bash
+          release_url="https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}"
+          tag="${{ github.ref_name }}"
+          package="unfbackup_${tag#v}-1_all.deb"
+          curl -fsSLO "${release_url}/${package}" \
+            && curl -fsSLO "${release_url}/${package}.sha256sum" \
+            && sha256sum -c "${package}.sha256sum" \
+            && sudo apt install "./${package}"
+          ```
+
           Download and verify the release archive, then extract it.
 
           ```bash
@@ -168,6 +182,12 @@ jobs:
         with:
           name: release-notes
 
+      - name: Download Debian package
+        uses: actions/download-artifact@v8
+        with:
+          name: debian-package
+          path: dist/release
+
       - name: Prepare release artifacts
         run: |
           package="unfbackup-${GITHUB_REF_NAME}"
@@ -188,11 +208,15 @@ jobs:
           tar -C dist/package -czf "dist/release/${package}.tar.gz" "${package}"
 
       - name: Generate SHA256 checksums
+        id: checksums
         run: |
           # Record checksums with filenames relative to the release directory.
           cd dist/release
           sha256sum unfbackup.py > unfbackup.py.sha256sum
           sha256sum "unfbackup-${GITHUB_REF_NAME}.tar.gz" > "unfbackup-${GITHUB_REF_NAME}.tar.gz.sha256sum"
+          deb="unfbackup_${GITHUB_REF_NAME#v}-1_all.deb"
+          sha256sum "${deb}" > "${deb}.sha256sum"
+          printf 'deb=%s\n' "${deb}" >> "${GITHUB_OUTPUT}"
 
       - name: Publish release
         uses: softprops/action-gh-release@v3
@@ -205,6 +229,8 @@ jobs:
             ./dist/release/unfbackup.py.sha256sum
             ./dist/release/unfbackup-${{ github.ref_name }}.tar.gz
             ./dist/release/unfbackup-${{ github.ref_name }}.tar.gz.sha256sum
+            ./dist/release/${{ steps.checksums.outputs.deb }}
+            ./dist/release/${{ steps.checksums.outputs.deb }}.sha256sum
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

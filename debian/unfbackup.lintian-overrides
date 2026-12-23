@@ -1,0 +1,4 @@
+# The configuration may contain controller credentials.
+non-standard-file-perm 0600 != 0644 [etc/unfbackup/unfbackup.conf]
+# This upstream package is distributed through GitHub Releases (upstream issue #3).
+initial-upload-closes-no-bugs [usr/share/doc/unfbackup/changelog.Debian.gz:1]

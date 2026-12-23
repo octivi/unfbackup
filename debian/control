@@ -1,0 +1,28 @@
+Source: unfbackup
+Section: admin
+Priority: optional
+Maintainer: Marcin Engelmann <mengelmann@octivi.com>
+Build-Depends: debhelper-compat (= 13),
+               dh-sequence-python3,
+               python3,
+               python3-requests <!nocheck>,
+               python3-urllib3 <!nocheck>,
+               ca-certificates <!nocheck>,
+               openssl <!nocheck>
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Homepage: https://github.com/octivi/unfbackup
+Vcs-Git: https://github.com/octivi/unfbackup.git
+Vcs-Browser: https://github.com/octivi/unfbackup
+X-Python3-Version: >= 3.11
+
+Package: unfbackup
+Architecture: all
+Depends: ${misc:Depends},
+         ${python3:Depends},
+         python3-requests (>= 2.28.1),
+         python3-urllib3 (>= 1.26.12),
+         ca-certificates
+Description: UniFi OS controller backup utility
+ Download backups from UniFi OS controllers over HTTPS and save them
+ locally. Includes a systemd service and timer for scheduled backups.

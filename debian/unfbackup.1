@@ -1,0 +1,45 @@
+.TH UNFBACKUP 1 "December 2026" "unfbackup" "User Commands"
+.SH NAME
+unfbackup \- download a backup from a UniFi OS controller
+.SH SYNOPSIS
+.B unfbackup
+.RI [ \-h | \-\-help ]
+.SH DESCRIPTION
+.B unfbackup
+authenticates to a UniFi OS controller over HTTPS, downloads its backup,
+and writes the completed file to a local directory.
+It prints the saved path on success.
+The systemd service reads its environment from
+.IR /etc/unfbackup/unfbackup.conf .
+.SH ENVIRONMENT
+.TP
+.B UNFBACKUP_USERNAME
+Controller username.
+.TP
+.B UNFBACKUP_PASSWORD
+Controller password. Set exactly one password source.
+.TP
+.B UNFBACKUP_PASSWORD_FILE
+Path to a readable UTF-8 password file.
+.TP
+.B UNFBACKUP_CONTROLLER_URL
+HTTPS URL of the controller.
+.TP
+.B UNFBACKUP_DEST_DIR
+Existing writable destination directory. The packaged service uses
+.IR /var/lib/unfbackup .
+.TP
+.B UNFBACKUP_DEST_FILENAME
+Optional fixed filename. A successful download atomically replaces the
+previous file of that name. Otherwise a timestamped filename is used.
+.TP
+.B REQUESTS_CA_BUNDLE
+Optional custom CA certificate bundle.
+.TP
+.B UNFBACKUP_ALLOW_INSECURE_TLS
+Set to 1, true or yes to disable TLS certificate verification.
+.SH EXIT STATUS
+0 on success, 1 on backup or logout failure, and 2 for invalid arguments.
+.SH SEE ALSO
+.BR systemctl (1),
+.BR systemd.timer (5)

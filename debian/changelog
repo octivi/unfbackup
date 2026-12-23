@@ -1,0 +1,5 @@
+unfbackup (2.0.0-1~git1) UNRELEASED; urgency=medium
+
+  * Initial Debian packaging (upstream issue #3).
+
+ -- Marcin Engelmann <mengelmann@octivi.com>  Wed, 23 Dec 2026 23:40:39 +0100
