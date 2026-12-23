@@ -72,5 +72,5 @@ jobs:
             mise.toml
             Dockerfile
           labels: |
-            automation
-            maintenance
+            dependencies
+            mise
