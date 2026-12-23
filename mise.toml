@@ -11,7 +11,7 @@
 lockfile = false
 
 [tools]
-hadolint = "2.16.1"
+hadolint = "2.17.0"
 lefthook = "2.3.3"
 node = "26.15.0"
 prettier = "3.10.3"
