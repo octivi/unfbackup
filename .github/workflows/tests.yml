@@ -116,6 +116,9 @@ jobs:
           DEBFULLNAME: Marcin Engelmann
           DEBEMAIL: mengelmann@octivi.com
         run: |
+          # Checkout uses a temporary Git config; the mounted workspace has a different owner.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             ./scripts/release --check-tag "$GITHUB_REF_NAME"
             dch --newversion "${GITHUB_REF_NAME#v}-1" --distribution unstable \
