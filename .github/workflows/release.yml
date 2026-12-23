@@ -96,7 +96,7 @@ jobs:
       - name: Install Prettier using mise
         uses: jdx/mise-action@v5
         with:
-          install_args: prettier
+          install_args: node prettier
 
       - name: Format release notes with Prettier
         run: |

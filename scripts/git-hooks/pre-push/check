@@ -1,0 +1,9 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026  IMAGIN sp. z o.o.
+# SPDX-FileContributor: Marcin Engelmann <mengelmann@octivi.com>
+# SPDX-License-Identifier: MIT
+#
+# Part of the unfbackup UniFi OS controller backup project (https://github.com/octivi/unfbackup)
+# Maintained by Octivi's DevOps team (https://octivi.com/devops)
+
+exec mise run check

@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026  IMAGIN sp. z o.o.
+# SPDX-FileContributor: Marcin Engelmann <mengelmann@octivi.com>
+# SPDX-License-Identifier: MIT
+#
+# Part of the unfbackup UniFi OS controller backup project (https://github.com/octivi/unfbackup)
+# Maintained by Octivi's DevOps team (https://octivi.com/devops)
+
+# >>> OBB:BEGIN variant=header source=local version=2.0.0
+################################################################################
+# Octivi Bash Boilerplate (OBB) Header
+# Part of Octivi Bash Boilerplate https://github.com/octivi/bash-boilerplate
+################################################################################
+# Unofficial Bash "Strict Mode"
+# http://redsymbol.net/articles/unofficial-bash-strict-mode/
+set -o errexit -o nounset -o pipefail
+# File constants are empty when running from stdin or with bash -c.
+if [[ -n ${BASH_SOURCE[0]:-} ]]; then
+  __my_name="${BASH_SOURCE[0]##*/}"
+  __my_dir="$(dirname -- "${BASH_SOURCE[0]}")"
+  __my_dir="$(CDPATH='' cd -- "${__my_dir}" && pwd)"
+  __my_path="${__my_dir}/${__my_name}"
+else
+  __my_name='' __my_dir='' __my_path=''
+fi
+readonly __my_name __my_dir __my_path __my_args="$*"
+# Set IFS to just newline and tab
+IFS=$'\n\t'
+################################################################################
+# <<< OBB:END
+
+cd -- "${__my_dir}/.."
+
+version=$(sed -n 's/^python = "\(.*\)"$/\1/p' mise.toml)
+test -n "${version}"
+grep -Fq "FROM python:${version}-slim@sha256:" Dockerfile
+
+# Use an isolated environment so test runs with different Python versions
+# do not modify an application's existing virtual environment.
+test_venv=$(mktemp -d)
+readonly test_venv
+trap 'rm -rf -- "${test_venv}"' EXIT
+
+python -m venv "${test_venv}"
+"${test_venv}/bin/python" -m pip install -r requirements.txt
+
+actual=$("${test_venv}/bin/python" -c 'import platform; print(platform.python_version())')
+echo "Python ${actual}"
+if [[ -n ${MISE_PYTHON_VERSION:-} ]]; then
+  [[ "${actual}" == "${MISE_PYTHON_VERSION}" || "${actual}" == "${MISE_PYTHON_VERSION}".* ]]
+else
+  test "${actual}" = "${version}"
+fi
+
+"${test_venv}/bin/python" -m unittest discover -v

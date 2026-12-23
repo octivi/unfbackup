@@ -397,6 +397,30 @@ The script uses fixed UniFi OS controller paths:
 - login body: `{"username":"...","password":"..."}`
 - logout CSRF: `X-CSRF-Token` returned by login and sent to the logout request
 
+## Developer tools
+
+Install the pinned development tools with [mise](https://mise.jdx.dev/).
+
+```bash
+mise install
+```
+
+`mise install` also installs the [Lefthook](https://lefthook.dev/) Git hooks for the repository,
+including linked worktrees. The pre-commit hook runs all linters, and the pre-push hook runs all
+linters and functional tests. Keep `mise` on your `PATH` when running Git.
+
+Run the same checks as GitHub Actions manually:
+
+```bash
+mise run lint
+mise run test
+mise run check
+```
+
+The full functional suite requires a running Docker daemon with Docker Compose. CI runs Python unit
+tests on both supported Python versions, and installation tests in a separate job. Run only the unit
+tests with `mise run test:unit` or the installation tests with `mise run test:installation`.
+
 ## Dependency updates
 
 The Python script supports Python 3.11 and newer stable Python 3 releases through the version pinned
