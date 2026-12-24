@@ -29,7 +29,7 @@ Choose a release tag that provides a Debian package, download and verify the pac
 it using APT.
 
 ```sh
-release_tag=vX.Y.Z
+release_tag=v2.0.1
 release_url="https://github.com/octivi/unfbackup/releases/download/${release_tag}"
 package="unfbackup_${release_tag#v}-1_all.deb"
 curl -fsSLO "${release_url}/${package}" \
@@ -84,7 +84,7 @@ checkout, continue with the virtual environment setup below. Releases v1.0.0 thr
 `.sha256` checksum extension. Later releases use `.sha256sum`.
 
 ```sh
-release_tag=v2.0.0
+release_tag=v2.0.1
 archive="unfbackup-${release_tag}.tar.gz"
 release_url="https://github.com/octivi/unfbackup/releases/download/${release_tag}"
 checksum_extension=sha256sum
@@ -246,7 +246,7 @@ On Linux, create the backup directory as your regular user and run the container
 UID/GID. This also works with the published GHCR image without rebuilding it.
 
 ```sh
-release_tag=v2.0.0
+release_tag=v2.0.1
 mkdir -p backup
 docker run --rm \
   --user "$(id -u):$(id -g)" \

@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.0.1] - 2026-12-24
+
+### Added
+
+- Add a `.deb` package for Debian 12 and 13 and Ubuntu 24.04 and 26.04 LTS. Install it with APT,
+  configure `/etc/unfbackup/unfbackup.conf` and enable the systemd timer for daily backups
+  ([#3](https://github.com/octivi/unfbackup/issues/3))
+  ([`6f01279`](https://github.com/octivi/unfbackup/commit/6f01279b36047aeb6b0404414f927b31b45ca041))
+  (Marcin Engelmann)
+
 ## [2.0.0] - 2026-12-21
 
 See
@@ -161,6 +171,7 @@ for migration instructions.
   ([`1a488b7`](https://github.com/octivi/unfbackup/commit/1a488b77f0cd2e40639d31e76f24ddec85b5dead))
   (Marcin Engelmann)
 
+[2.0.1]: https://github.com/octivi/unfbackup/releases/tag/v2.0.1
 [2.0.0]: https://github.com/octivi/unfbackup/releases/tag/v2.0.0
 [1.0.2]: https://github.com/octivi/unfbackup/releases/tag/v1.0.2
 [1.0.1]: https://github.com/octivi/unfbackup/releases/tag/v1.0.1
